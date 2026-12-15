@@ -6,6 +6,7 @@ export interface Gen3Options {
   wrist: boolean;
   ip?: string;
   port?: number;
+  username?: string;
   address_token?: string;
 }
 export const defaultGen3: Gen3Options = { speed: 5, wrist: false };

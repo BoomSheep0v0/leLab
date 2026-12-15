@@ -71,21 +71,17 @@ From the LeRobot root, start the server in Bash. Enter the device address on Hom
 ```bash
 conda activate lerobot
 export KORTEX_PYTHON="$PWD/kinova/.venv/bin/python"
-export KINOVA_USER=admin
-read -rsp 'Kortex password: ' KINOVA_PASSWORD
-export KINOVA_PASSWORD
 lelab
-unset KINOVA_PASSWORD
 ```
 
-The server never returns the Kortex password to the browser. Keep the service private. Local users able to access the
-LeLab server can submit device requests. On a shared machine restrict access to the device and service
-before starting a session with credentials.
+Select **Gen3** on Home. Enter **Robot IP**, **TCP port**, **Kortex username** (default
+`admin`) and **Kortex password**, then click **Apply settings**. The robot checks the credentials
+when you connect. The password stays in server memory for this session. Re-enter it after
+restarting LeLab or changing the robot address, port or username. The tab stores a session
+handle. Monitor, teleoperation, recording, replay and inference share these settings.
 
-Select **Gen3** on Home. Enter **Robot IP** and **TCP port**, then choose **Apply address**. The defaults are
-192.168.1.10 and 10000, optionally set by KINOVA_IP and KINOVA_PORT. For a different endpoint,
-confirm the Kortex password once. A session token binds the new address and port to this server.
-Reapply after restarting the server. The setting applies to subsequent Gen3 sessions in this tab.
+The existing KINOVA_IP, KINOVA_PORT, KINOVA_USER and KINOVA_PASSWORD variables are optional
+defaults for the server's configured address. A new destination requires its own password.
 The integrated wrist stream uses the selected IP with its own RTSP port.
 **Monitor only** reads measured angles in degrees and gripper position without a leader or motion commands.
 The optional wrist stream configures the integrated vision module and opens its color RTSP feed.

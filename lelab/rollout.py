@@ -296,11 +296,16 @@ def _classify_outcome(rc: int | None, rollout_started: bool, error_text: str | N
 
 
 def _robot_args(
-    request: InferenceRequest, policy_path: str, follower_id: str, root: Path | None
+    request: InferenceRequest,
+    policy_path: str,
+    follower_id: str,
+    root: Path | None,
+    *,
+    env: dict[str, str] | None = None,
 ) -> list[str]:
     cfg = _read_policy_config(policy_path)
     if request.gen3:
-        return gen3.inference_options(request.gen3, cfg, request.cameras)
+        return gen3.inference_options(request.gen3, cfg, request.cameras, env=env)
     expected = 12 if request.right_arm else 6
     names = cfg.get("action_feature_names")
     if names and request.right_arm:
@@ -386,8 +391,10 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
         policy_path = _resolve_policy_path(request.policy_ref)
         if request.right_arm:
             calibrations = TemporaryDirectory(prefix="lelab-inference-")
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
         robot_args = _robot_args(
-            request, policy_path, follower_id, Path(calibrations.name) if calibrations else None
+            request, policy_path, follower_id, Path(calibrations.name) if calibrations else None, env=env
         )
 
         cmd = [
@@ -411,8 +418,6 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
         log_path = log_dir / f"{int(time.time())}.log"
         log_handle = log_path.open("w", buffering=1)
 
-        env = os.environ.copy()
-        env["PYTHONUNBUFFERED"] = "1"
         # Feed one newline per follower into stdin so SOFollower.calibrate()'s
         # `input("Press ENTER to use the calibration file ...")` returns "" and
         # writes the existing calibration to the motors instead of hanging

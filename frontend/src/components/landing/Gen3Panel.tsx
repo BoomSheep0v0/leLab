@@ -2,12 +2,8 @@ import { useEffect, useState } from "react";
 import { useApi } from "@/contexts/ApiContext";
 import type { RobotRecord } from "@/hooks/useRobots";
 import type { Gen3Options } from "@/lib/gen3";
-import Gen3Address from "./Gen3Address";
+import Gen3Address, { type Gen3Connection } from "./Gen3Address";
 import RobotSelector from "./RobotSelector";
-
-type Connection = {
-  ip: string; port: number; sdk_configured: boolean; password_set: boolean;
-};
 
 interface Props {
   options: Gen3Options;
@@ -23,18 +19,21 @@ interface Props {
 
 export default function Gen3Panel({ options, update, profile, names, loading, select, create, configure, start }: Props) {
   const { baseUrl, fetchWithHeaders } = useApi();
-  const [target, setTarget] = useState<Connection | null>(null);
+  const [target, setTarget] = useState<Gen3Connection | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    fetchWithHeaders(baseUrl + "/gen3/settings", {signal: controller.signal})
+    fetchWithHeaders(baseUrl + "/gen3/settings", {
+      signal: controller.signal,
+      headers: options.address_token ? { "X-Gen3-Token": options.address_token } : {},
+    })
       .then((r) => { if (!r.ok) throw Error(); return r.json(); })
       .then(setTarget)
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [baseUrl, fetchWithHeaders]);
+  }, [baseUrl, fetchWithHeaders, options.address_token]);
   const ready = !editing && target?.sdk_configured && target.password_set;
   const launch = async (monitor: boolean) => {
     setBusy(true);
@@ -46,10 +45,10 @@ export default function Gen3Panel({ options, update, profile, names, loading, se
         <strong>Kinova Gen3 · 7 axes</strong>
         <span className="font-mono text-gray-300">{target ? (options.ip ?? target.ip) + ":" + (options.port ?? target.port) : failed ? "Settings unavailable" : "Loading…"}</span>
       </div>
-      {target && <Gen3Address defaults={target} options={options} update={update} editing={setEditing} />}
-      {target && (!target.sdk_configured || !target.password_set) && <p className="text-amber-300">Set {[
-        !target.sdk_configured && "KORTEX_PYTHON", !target.password_set && "KINOVA_PASSWORD",
-      ].filter(Boolean).join(" and ")} before starting LeLab.</p>}
+      {target && <Gen3Address defaults={target} options={options} update={update} editing={setEditing} onSaved={setTarget} />}
+      {target && !target.sdk_configured && (
+        <p className="text-amber-300">Set KORTEX_PYTHON to the SDK interpreter before starting LeLab.</p>
+      )}
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={options.wrist} onChange={(event) => update({...options,wrist:event.target.checked})} />
         Integrated wrist camera · 640 × 480

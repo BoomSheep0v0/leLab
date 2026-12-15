@@ -628,10 +628,10 @@ def recording_status():
 
 
 @app.get("/gen3/settings")
-def gen3_settings():
+def gen3_settings(request: Request):
     from .gen3 import connection_info
 
-    return connection_info()
+    return connection_info(request.headers.get("X-Gen3-Token", ""))
 
 
 @app.post("/gen3/address")
@@ -640,6 +640,8 @@ def gen3_address(address: Gen3Address):
         return authorize_address(address)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/gen3/wrist")
