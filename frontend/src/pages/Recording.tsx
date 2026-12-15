@@ -42,6 +42,8 @@ import { CameraRequest, recordingCameraWindows } from "@/lib/cameraConfig";
 
 interface RecordingConfig {
   cameras?: Record<string, CameraRequest>;
+  arm_mode?: "single" | "dual";
+  right_arm?: { leader_port: string; follower_port: string; leader_config: string; follower_config: string };
   leader_port: string;
   follower_port: string;
   leader_config: string;

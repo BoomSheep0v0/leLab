@@ -63,6 +63,17 @@ A page will automatically open in your browser and you are ready to go.
   </table>
 </div>
 
+## SO-101 recording modes
+
+In Calibration, save a profile for each leader/follower pair. Give each device a separate calibration file.
+Choose Record → Single arm or Dual arm. For dual recording, assign the left and right profiles and check the four ports before starting.
+The arms follow the leaders during the preparation countdown, too.
+
+Dual mode writes one `bi_so_follower` dataset with left then right state and action values (six per side).
+Camera names start with `left_` or `right_`. A shared browser camera with the same device ID uses the left profile once.
+Use Record more to append in the original mode. Select the same physical sides each time.
+The separate Teleoperate, Replay and Inference screens still use one pair.
+
 ## Camera rotation
 
 If a camera is mounted upside down or sideways, select its **Rotation** in the camera setup on the Calibration page.

@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, test, vi } from "vitest";
+import { useRecording } from "./useRecording";
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("react-router-dom", () => ({ useNavigate: () => navigate }));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock("@/contexts/HfAuthContext", () => ({ useHfAuth: () => ({ auth: { status: "anonymous" } }) }));
+vi.mock("@/hooks/useCameraBindings", () => ({ useCameraBindings: () => ({ allBound: true }) }));
+
+const profile = (name: string, index: number) => ({
+  name, is_clean: true, leader_port: "l" + name, follower_port: "f" + name,
+  leader_config: "l" + name + ".json", follower_config: "f" + name + ".json",
+  cameras: [{ name: "wrist", type: "opencv", camera_index: index, device_id: name, id: "1", width: 640, height: 480 }],
+});
+
+test("recording sends two distinct profiles and restores single-arm defaults", async () => {
+  const records = { a: profile("a", 0), b: profile("b", 1) };
+  let session!: ReturnType<typeof useRecording>;
+  function Harness() {
+    session = useRecording(records.a, records);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Harness />));
+  act(() => session.openForNew("demo"));
+  act(() => {
+    session.modalProps.setSingleTask("pass");
+    session.modalProps.arms.changeMode(true);
+    session.modalProps.arms.selectPair("right", "a");
+  });
+  expect(session.modalProps.arms.configError).toContain("four distinct");
+  await session.modalProps.onStart();
+  expect(navigate).not.toHaveBeenCalled();
+  act(() => session.modalProps.arms.selectPair("right", "b"));
+  await act(async () => session.modalProps.onStart());
+  const payload = () => navigate.mock.lastCall?.[1].state.recordingConfig;
+  expect(payload()).toMatchObject({ arm_mode: "dual", leader_port: "la", right_arm: { leader_port: "lb" } });
+  expect(Object.keys(payload().cameras)).toEqual(["left_wrist", "right_wrist"]);
+  act(() => session.openForNew("single"));
+  await act(async () => session.modalProps.onStart());
+  expect(payload().arm_mode).toBe("single");
+  expect(payload().right_arm).toBeUndefined();
+  expect(Object.keys(payload().cameras)).toEqual(["wrist"]);
+  act(() => root.unmount());
+});

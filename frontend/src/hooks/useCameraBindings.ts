@@ -28,6 +28,11 @@ export function useCameraBindings(
   const [rotations, setRotations] = useState<Record<string, CameraRotation>>({});
   const { cameras: availableCameras } = useAvailableCameras({ enabled });
 
+  // Switching profiles invalidates the previous physical camera assignments.
+  useEffect(() => {
+    setBindings({});
+  }, [robot?.name, enabled]);
+
   // If the selected robot has cameras whose names match an expected camera,
   // auto-bind them. Prefer matching by browser device_id (stable across cv2
   // index drift); fall back to the saved camera_index.

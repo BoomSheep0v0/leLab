@@ -17,14 +17,14 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { AlertTriangle, CheckCircle, ChevronDown } from "lucide-react";
+import { AlertTriangle, ChevronDown } from "lucide-react";
 import { cameraConfigurationError } from "@/lib/cameraConfig";
 import CameraConfiguration, {
   CameraConfig,
 } from "@/components/recording/CameraConfiguration";
 import { useHfAuth } from "@/contexts/HfAuthContext";
 import { RobotRecord } from "@/hooks/useRobots";
-import { AppendTarget } from "@/hooks/useRecording";
+import type { AppendTarget, useRecording } from "@/hooks/useRecording";
 import { useCameraBindings } from "@/hooks/useCameraBindings";
 import CameraBindings from "./CameraBindings";
 
@@ -32,6 +32,7 @@ interface RecordingModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   robot: RobotRecord | null;
+  arms: ReturnType<typeof useRecording>["modalProps"]["arms"];
   appendTo: AppendTarget | null;
   cameraBindings: ReturnType<typeof useCameraBindings>;
   datasetName: string;
@@ -56,6 +57,7 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
   open,
   onOpenChange,
   robot,
+  arms,
   appendTo,
   cameraBindings,
   datasetName,
@@ -78,7 +80,7 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
   const { auth } = useHfAuth();
 
   const canStart =
-    !!robot && robot.is_clean && (!appendTo || cameraBindings.allBound);
+    !!robot && !arms.configError && (!appendTo || cameraBindings.allBound);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -111,29 +113,56 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
               <h3 className="text-lg font-semibold text-white border-b border-gray-700 pb-2">
                 Robot Configuration
               </h3>
-              {!robot ? (
+              <div role="group" aria-label="Recording mode" className="flex rounded-lg bg-gray-950 p-1">
+                {["Single arm", "Dual arm"].map((label, index) => {
+                  const active = arms.dual === (index === 1);
+                  return (
+                    <button key={label} type="button" aria-pressed={active}
+                      disabled={!!appendTo && !active}
+                      onClick={() => arms.changeMode(index === 1)}
+                      className={`flex-1 rounded-md py-2 text-sm font-medium disabled:opacity-40 ${active
+                        ? "bg-gray-700 text-white shadow" : "text-gray-400 hover:text-white"}`}>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {appendTo && <p className="text-xs text-gray-400">Recording mode follows the dataset.</p>}
+              <div className={arms.dual ? "grid gap-3 sm:grid-cols-2" : ""}>
+                {(["left", "right"] as const).map((side) => {
+                  if (side === "right" && !arms.dual) return null;
+                  const name = side === "left" ? arms.leftName : arms.rightName;
+                  const profile = arms.profiles.find((item) => item.name === name);
+                  return (
+                    <div key={side} className="min-w-0 space-y-2">
+                      <Label htmlFor={side + "-profile"}>
+                        {!arms.dual ? "Robot profile" : side === "left" ? "Left arm" : "Right arm"}
+                      </Label>
+                      <select id={side + "-profile"} value={name}
+                        onChange={(event) => arms.selectPair(side, event.target.value)}
+                        className="w-full rounded-md border border-gray-700 bg-gray-800 p-2 text-sm text-white">
+                        <option value="">Select a profile</option>
+                        {arms.profiles.map((item) => (
+                          <option key={item.name} value={item.name} disabled={!item.is_clean}>
+                            {item.name}{!item.is_clean && " (calibration needed)"}
+                          </option>
+                        ))}
+                      </select>
+                      {profile && (
+                        <div className="break-all text-xs leading-5 text-gray-400">
+                          <div>Leader · {profile.leader_port}</div>
+                          <div>Follower · {profile.follower_port}</div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {arms.configError && (
                 <Alert className="bg-amber-900/40 border-amber-700 text-amber-100">
                   <AlertTriangle className="h-4 w-4" />
-                  <AlertDescription>
-                    Select and configure a robot on the Landing page before
-                    recording.
-                  </AlertDescription>
+                  <AlertDescription>{arms.configError}</AlertDescription>
                 </Alert>
-              ) : !robot.is_clean ? (
-                <Alert className="bg-amber-900/40 border-amber-700 text-amber-100">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertDescription>
-                    <strong>{robot.name}</strong> is missing a calibration.
-                    Configure it before recording.
-                  </AlertDescription>
-                </Alert>
-              ) : (
-                <div className="flex items-center gap-2 text-sm">
-                  <CheckCircle className="w-4 h-4 text-green-400" />
-                  <span className="text-slate-200">
-                    Recording with <strong>{robot.name}</strong>
-                  </span>
-                </div>
               )}
             </div>
 
@@ -278,17 +307,19 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
             ) : (
               <div className="space-y-3">
                 <CameraConfiguration
+                  key={robot?.name}
                   cameras={cameras}
                   onCamerasChange={setCameras}
                   releaseStreamsRef={releaseStreamsRef}
                   readOnly
-                  robotName={robot?.name}
+                  robotName={arms.dual ? undefined : robot?.name}
                 />
                 <p className="text-xs text-gray-500">
+                  {arms.dual ? "Camera names include the arm side. A camera shared by both profiles uses the left settings." : <>
                   These are the cameras set up for this robot. To add or change a
                   camera, configure it on the Calibration page. Save a reference
                   frame to see it as a ghost over the live preview and realign
-                  the rig next session.
+                  the rig next session.</>}
                 </p>
               </div>
             )}

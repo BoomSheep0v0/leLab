@@ -17,23 +17,28 @@ import re
 import shutil
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, Literal, Self
 
 from huggingface_hub.utils import validate_repo_id
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from lerobot.configs.dataset import DatasetRecordConfig
 from lerobot.datasets import LeRobotDataset
-from lerobot.robots.so_follower import SO101FollowerConfig
+from lerobot.robots.bi_so_follower import BiSOFollowerConfig
+from lerobot.robots.so_follower import SO101FollowerConfig, SOFollowerConfig
 
 # Import the main record functionality to reuse it
 from lerobot.scripts.lerobot_record import RecordConfig
-from lerobot.teleoperators.so_leader import SO101LeaderConfig
+from lerobot.teleoperators.bi_so_leader import BiSOLeaderConfig
+from lerobot.teleoperators.so_leader import SO101LeaderConfig, SOLeaderConfig
 
 from .camera_config import lerobot_camera_settings, validate_camera_rotations
 from .episode_media import UnreadableDatasetError, ensure_episode_index, resolve_dataset_dir
-from .utils import hf_auth
+from .utils import config as device_config, hf_auth
 from .utils.config import setup_calibration_files, with_lelab_tag
 from .utils.devices import follower_lock, safe_disconnect_device
 
@@ -44,7 +49,7 @@ LOCAL_DATASET_NAMESPACE = "local"
 # Global variables for recording state
 recording_active = False
 recording_thread: threading.Thread | None = None
-# Live SO101Follower for the active session, set once the robot connects so the
+# Live SO follower or bimanual pair for the active session, set once the robot connects so the
 # /camera-feed endpoint can peek its cameras' latest frames. Reset to None on
 # teardown. Always gated behind `recording_active` by readers.
 current_robot = None
@@ -61,11 +66,17 @@ last_recording_info: dict[str, Any] | None = (
 )
 
 
-class RecordingRequest(BaseModel):
+class ArmPair(BaseModel):
     leader_port: str
     follower_port: str
     leader_config: str
     follower_config: str
+
+
+class RecordingRequest(ArmPair):
+    # In dual mode the existing fields describe the left pair.
+    arm_mode: Literal["single", "dual"] = "single"
+    right_arm: ArmPair | None = None
     dataset_repo_id: str
     single_task: str
     num_episodes: int = 5
@@ -80,6 +91,30 @@ class RecordingRequest(BaseModel):
     streaming_encoding: bool = True
     cameras: dict[str, dict[str, Any]] = {}
     test_mode: bool = False  # Skip robot connection for testing
+
+    @model_validator(mode="after")
+    def validate_arms(self) -> Self:
+        if (self.arm_mode == "dual") != (self.right_arm is not None):
+            raise ValueError("Dual recording requires exactly two arm pairs")
+        if self.right_arm is None:
+            return self
+        pairs = (self, self.right_arm)
+        ports = [port for pair in pairs for port in (pair.leader_port, pair.follower_port)]
+        if (
+            any(not port.strip() for port in ports)
+            or len({Path(port.strip()).resolve() for port in ports}) != 4
+        ):
+            raise ValueError("Select four distinct serial ports")
+        for field in ("leader_config", "follower_config"):
+            names = [getattr(pair, field) for pair in pairs]
+            if any(not name.strip() or Path(name).name != name for name in names):
+                raise ValueError("Select valid calibration files")
+            if len({Path(name).stem for name in names}) != 2:
+                raise ValueError("Use separate left and right calibration files")
+        indices = [cam.get("camera_index", 0) for cam in self.cameras.values()]
+        if len(set(indices)) != len(indices):
+            raise ValueError("Each physical camera can only be opened once")
+        return self
 
     @field_validator("cameras")
     @classmethod
@@ -175,6 +210,36 @@ def _build_camera_configs(cameras: dict, default_backend) -> dict:
     return camera_configs
 
 
+@dataclass(kw_only=True)
+class DualRecordConfig(RecordConfig):
+    # Existing leLab profile names need not match LeRobot's <id>_left/right convention.
+    calibration_pairs: tuple[tuple[str, str], tuple[str, str]]
+
+
+def _make_dual_devices(cfg: DualRecordConfig):
+    from lerobot.robots import make_robot_from_config
+    from lerobot.teleoperators import make_teleoperator_from_config
+
+    # Constructors read the four JSON files immediately. Keep aliases private to
+    # this session so existing CLI calibration files can never be overwritten.
+    with TemporaryDirectory(prefix="lelab-so101-") as directory:
+        root = Path(directory)
+        for side, (leader, follower) in zip(("left", "right"), cfg.calibration_pairs, strict=True):
+            for role, folder, name in (
+                ("leader", device_config.LEADER_CONFIG_PATH, leader),
+                ("follower", device_config.FOLLOWER_CONFIG_PATH, follower),
+            ):
+                shutil.copyfile(Path(folder) / f"{name}.json", root / f"{role}_{side}.json")
+        cfg.robot.calibration_dir = root
+        cfg.teleop.calibration_dir = root
+        robot = make_robot_from_config(cfg.robot)
+        teleop = make_teleoperator_from_config(cfg.teleop)
+        for arm in (robot.left_arm, robot.right_arm, teleop.left_arm, teleop.right_arm):
+            if set(arm.calibration) != set(arm.bus.motors):
+                raise ValueError(f"Incomplete calibration for {arm.id}")
+        return robot, teleop
+
+
 def create_record_config(request: RecordingRequest) -> RecordConfig:
     """Create a RecordConfig from the recording request"""
     from lerobot.utils.constants import HF_LEROBOT_HOME
@@ -188,18 +253,25 @@ def create_record_config(request: RecordingRequest) -> RecordConfig:
     # defaults to the platform pin unless the request overrides it per camera.
     camera_configs = _build_camera_configs(request.cameras, _platform_backend())
 
-    # Create robot config
-    robot_config = SO101FollowerConfig(
-        port=request.follower_port,
-        id=follower_config_name,
-        cameras=camera_configs,
-    )
-
-    # Create teleop config
-    teleop_config = SO101LeaderConfig(
-        port=request.leader_port,
-        id=leader_config_name,
-    )
+    if request.right_arm is not None:
+        right = request.right_arm
+        right_names = setup_calibration_files(right.leader_config, right.follower_config)
+        robot_config = BiSOFollowerConfig(
+            id="follower",
+            left_arm_config=SOFollowerConfig(port=request.follower_port),
+            right_arm_config=SOFollowerConfig(port=right.follower_port),
+            cameras=camera_configs,
+        )
+        teleop_config = BiSOLeaderConfig(
+            id="leader",
+            left_arm_config=SOLeaderConfig(port=request.leader_port),
+            right_arm_config=SOLeaderConfig(port=right.leader_port),
+        )
+    else:
+        robot_config = SO101FollowerConfig(
+            port=request.follower_port, id=follower_config_name, cameras=camera_configs
+        )
+        teleop_config = SO101LeaderConfig(port=request.leader_port, id=leader_config_name)
 
     # Create dataset config
     dataset_config = DatasetRecordConfig(
@@ -222,16 +294,20 @@ def create_record_config(request: RecordingRequest) -> RecordConfig:
     )
 
     # Create the main record config
-    record_config = RecordConfig(
-        robot=robot_config,
-        teleop=teleop_config,
-        dataset=dataset_config,
-        resume=request.resume,
-        display_data=False,  # Don't display data in API mode
-        play_sounds=False,  # Don't play sounds in API mode
-    )
+    options = {
+        "robot": robot_config,
+        "teleop": teleop_config,
+        "dataset": dataset_config,
+        "resume": request.resume,
+        "display_data": False,  # Don't display data in API mode
+        "play_sounds": False,  # Don't play sounds in API mode
+    }
 
-    return record_config
+    if request.right_arm is not None:
+        return DualRecordConfig(
+            **options, calibration_pairs=((leader_config_name, follower_config_name), right_names)
+        )
+    return RecordConfig(**options)
 
 
 def handle_start_recording(request: RecordingRequest) -> dict[str, Any]:
@@ -825,8 +901,13 @@ def record_with_web_events(cfg: RecordConfig, web_events: dict) -> LeRobotDatase
 
     global current_phase, phase_start_time, current_episode, saved_episodes, current_robot
 
-    robot = make_robot_from_config(cfg.robot)
-    teleop = make_teleoperator_from_config(cfg.teleop) if cfg.teleop is not None else None
+    if isinstance(cfg, DualRecordConfig):
+        robot, teleop = _make_dual_devices(cfg)
+        devices = [robot.left_arm, robot.right_arm, teleop.left_arm, teleop.right_arm]
+    else:
+        robot = make_robot_from_config(cfg.robot)
+        teleop = make_teleoperator_from_config(cfg.teleop) if cfg.teleop is not None else None
+        devices = [robot] if teleop is None else [robot, teleop]
 
     teleop_action_processor, robot_action_processor, robot_observation_processor = make_default_processors()
 
@@ -886,31 +967,14 @@ def record_with_web_events(cfg: RecordConfig, web_events: dict) -> LeRobotDatase
     # through it still leaves buses and cameras open, and the teardown below is
     # what frees them for the next attempt (see issue #50).
     try:
-        try:
-            logger.info("🔧 ROBOT CONNECTION: Attempting to connect robot...")
-            robot.bus.connect()
-            logger.info("✅ ROBOT CONNECTION: Robot bus connected successfully")
-        except Exception as e:
-            logger.error(f"❌ ROBOT CONNECTION: Failed to connect robot: {e}")
-            raise
+        for device in devices:
+            logger.info("Connecting %s", device)
+            device.bus.connect()
 
-        if teleop is not None:
-            try:
-                logger.info("🔧 TELEOP CONNECTION: Attempting to connect teleoperator...")
-                teleop.bus.connect()
-                logger.info("✅ TELEOP CONNECTION: Teleoperator bus connected successfully")
-            except Exception as e:
-                logger.error(f"❌ TELEOP CONNECTION: Failed to connect teleoperator: {e}")
-                raise
-
-        # Feetech motors only store calibration registers with the torque off,
-        # which also opens their EEPROM lock.
-        logger.info("Writing calibration to motors...")
-        robot.bus.disable_torque()
-        robot.bus.write_calibration(robot.calibration)
-        if teleop is not None:
-            teleop.bus.disable_torque()
-            teleop.bus.write_calibration(teleop.calibration)
+        # Calibrate each bus with torque disabled before enabling either follower.
+        for device in devices:
+            device.bus.disable_torque()
+            device.bus.write_calibration(device.calibration)
 
         try:
             logger.info("🔧 CAMERA CONNECTION: Connecting cameras...")
@@ -1141,9 +1205,8 @@ def record_with_web_events(cfg: RecordConfig, web_events: dict) -> LeRobotDatase
             # a normal disconnect fails, so a flaky teardown can't leave the
             # device busy and block the next recording session (see issue #50).
             # Nested so a failed finalize can't strand the hardware.
-            safe_disconnect_device(robot, logger, context="recording cleanup")
-            if teleop:
-                safe_disconnect_device(teleop, logger, context="recording cleanup")
+            for device in devices:
+                safe_disconnect_device(device, logger, context="recording cleanup")
 
     if cfg.dataset.push_to_hub:
         if dataset.num_episodes > 0:

@@ -23,6 +23,7 @@ const Landing = () => {
   const [showUsageModal, setShowUsageModal] = useState(ON_SPACE);
 
   const {
+    records,
     selectedName,
     selectedRecord,
     availableNames,
@@ -34,7 +35,7 @@ const Landing = () => {
 
   const { datasets, loading: datasetsLoading } = useDatasets();
 
-  const recording = useRecording(selectedRecord);
+  const recording = useRecording(selectedRecord, records);
 
   const navigate = useNavigate();
 

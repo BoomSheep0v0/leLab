@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { useHfAuth } from "@/contexts/HfAuthContext";
@@ -9,6 +9,7 @@ import { ImageFeatures } from "@/lib/checkpointsApi";
 
 /** An existing local dataset that new episodes get appended to. */
 export interface AppendTarget {
+  dual?: boolean;
   repoId: string;
   numEpisodes: number;
   fps: number;
@@ -20,7 +21,7 @@ export interface AppendTarget {
  * shared by the Landing page (new dataset) and the dataset browser (append
  * episodes to the dataset being browsed).
  */
-export const useRecording = (robot: RobotRecord | null) => {
+export const useRecording = (selected: RobotRecord | null, records: Record<string, RobotRecord>) => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { auth } = useHfAuth();
@@ -33,7 +34,55 @@ export const useRecording = (robot: RobotRecord | null) => {
   const [episodeTimeS, setEpisodeTimeS] = useState(60);
   const [resetTimeS, setResetTimeS] = useState(15);
   const [streamingEncoding, setStreamingEncoding] = useState(true);
-  const [cameras, setCameras] = useState<CameraConfig[]>([]);
+  const [dual, setDual] = useState(false);
+  const [leftName, setLeftName] = useState("");
+  const [rightName, setRightName] = useState("");
+  const left = records[leftName] ?? null;
+  const right = dual ? records[rightName] ?? null : null;
+  const robot = useMemo(() => {
+    if (!left || !dual) return left;
+    const cameras: CameraConfig[] = [];
+    for (const [side, pair] of [["left", left], ["right", right]] as const) {
+      for (const cam of pair?.cameras ?? []) {
+        // A shared overhead camera is opened once, using the left profile.
+        if (cam.device_id && cameras.some((c) => c.device_id === cam.device_id)) continue;
+        cameras.push({ ...cam, id: side + "_" + cam.id, name: side + "_" + cam.name });
+      }
+    }
+    return { ...left, name: left.name + " + " + (right?.name ?? ""), cameras };
+  }, [left, right, dual]);
+  const [refreshed, setRefreshed] = useState<CameraConfig[] | null>(null);
+  const cameras = refreshed ?? robot?.cameras ?? [];
+  const selectPair = (side: "left" | "right", name: string) => {
+    setRefreshed(null);
+    if (side === "left") setLeftName(name);
+    else setRightName(name);
+  };
+  const changeMode = (enabled: boolean) => {
+    setRefreshed(null);
+    setDual(enabled);
+  };
+  const setup = (enabled: boolean) => {
+    changeMode(enabled);
+    setLeftName(selected?.name ?? "");
+    setRightName("");
+  };
+
+  let configError = "";
+  if (!left?.is_clean || (dual && !right?.is_clean)) {
+    configError = dual ? "Select two calibrated profiles. Each needs a leader and a follower."
+      : "Select a calibrated robot profile.";
+  } else if (right) {
+    const ports = [left.leader_port, left.follower_port, right.leader_port, right.follower_port];
+    if (ports.some((port) => !port.trim()) || new Set(ports).size !== 4) {
+      configError = "The two profiles must use four distinct serial ports.";
+    } else if (left.leader_config === right.leader_config || left.follower_config === right.follower_config) {
+      configError = "Each arm needs its own calibration file. Check both profiles in Calibration.";
+    } else if (!appendTo && new Set(cameras.map((c) => c.camera_index)).size !== cameras.length) {
+      configError = "Two cameras use the same index. Check the camera assignments in Calibration.";
+    }
+  }
+  const profiles = Object.values(records).sort((a, b) => a.name.localeCompare(b.name));
 
   const releaseStreamsRef = useRef<(() => void) | null>(null);
   // Appending must feed every camera the dataset has, at its resolution, so
@@ -47,12 +96,14 @@ export const useRecording = (robot: RobotRecord | null) => {
   /** Open the modal to record a brand-new dataset with the robot's cameras. */
   const openForNew = (name: string) => {
     setDatasetName(name);
-    setCameras(robot ? [...(robot.cameras ?? [])] : []);
+    setAppendTo(null);
+    setup(false);
     setOpen(true);
   };
 
   /** Open the modal to append episodes, prefilled with the dataset's last task. */
   const openToAppend = (target: AppendTarget, lastTask: string) => {
+    setup(!!target.dual);
     setAppendTo(target);
     setSingleTask(lastTask);
     setOpen(true);
@@ -74,7 +125,7 @@ export const useRecording = (robot: RobotRecord | null) => {
 
   const onStart = async () => {
     // Start stays disabled until a calibrated robot is selected.
-    if (!robot) return;
+    if (!robot || configError || (appendTo && !cameraBindings.allBound)) return;
     const cameraError = cameraConfigurationError(robot.cameras ?? []);
     if (cameraError) {
       toast({
@@ -129,6 +180,13 @@ export const useRecording = (robot: RobotRecord | null) => {
       : serializeCameras(cameras);
 
     const recordingConfig = {
+      arm_mode: dual ? "dual" : "single",
+      ...(right && { right_arm: {
+        leader_port: right.leader_port,
+        follower_port: right.follower_port,
+        leader_config: right.leader_config,
+        follower_config: right.follower_config,
+      } }),
       leader_port: robot.leader_port,
       follower_port: robot.follower_port,
       leader_config: robot.leader_config,
@@ -173,7 +231,8 @@ export const useRecording = (robot: RobotRecord | null) => {
       streamingEncoding,
       setStreamingEncoding,
       cameras,
-      setCameras,
+      setCameras: setRefreshed,
+      arms: { dual, changeMode, leftName, rightName, profiles, selectPair, configError },
       onStart,
       releaseStreamsRef,
     },
