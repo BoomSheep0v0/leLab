@@ -32,7 +32,7 @@ interface UrdfViewerElement extends HTMLElement {
   setJointValue?: (jointName: string, value: number) => void;
 }
 
-const UrdfViewer: React.FC = () => {
+const UrdfViewer: React.FC<{ side?: "left" | "right" }> = ({ side }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [highlightedJoint, setHighlightedJoint] = useState<string | null>(null);
   const { registerUrdfProcessor, alternativeUrdfModels, isDefaultModel } =
@@ -45,6 +45,7 @@ const UrdfViewer: React.FC = () => {
   // Real-time joint updates via WebSocket
   const { isConnected: isWebSocketConnected } = useRealTimeJoints({
     viewerRef,
+    prefix: side ? side + "_" : "",
     enabled: isDefaultModel, // Only enable WebSocket for default model
   });
 

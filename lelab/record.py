@@ -19,26 +19,23 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any, Literal, Self
+from typing import Any, Self
 
 from huggingface_hub.utils import validate_repo_id
 from pydantic import BaseModel, field_validator, model_validator
 
 from lerobot.configs.dataset import DatasetRecordConfig
 from lerobot.datasets import LeRobotDataset
-from lerobot.robots.bi_so_follower import BiSOFollowerConfig
-from lerobot.robots.so_follower import SO101FollowerConfig, SOFollowerConfig
+from lerobot.robots.so_follower import SO101FollowerConfig
 
 # Import the main record functionality to reuse it
 from lerobot.scripts.lerobot_record import RecordConfig
-from lerobot.teleoperators.bi_so_leader import BiSOLeaderConfig
-from lerobot.teleoperators.so_leader import SO101LeaderConfig, SOLeaderConfig
+from lerobot.teleoperators.so_leader import SO101LeaderConfig
 
+from .bimanual import PairRequest, connect_buses, dual_configs, make_dual_devices
 from .camera_config import lerobot_camera_settings, validate_camera_rotations
 from .episode_media import UnreadableDatasetError, ensure_episode_index, resolve_dataset_dir
-from .utils import config as device_config, hf_auth
+from .utils import hf_auth
 from .utils.config import setup_calibration_files, with_lelab_tag
 from .utils.devices import follower_lock, safe_disconnect_device
 
@@ -66,17 +63,7 @@ last_recording_info: dict[str, Any] | None = (
 )
 
 
-class ArmPair(BaseModel):
-    leader_port: str
-    follower_port: str
-    leader_config: str
-    follower_config: str
-
-
-class RecordingRequest(ArmPair):
-    # In dual mode the existing fields describe the left pair.
-    arm_mode: Literal["single", "dual"] = "single"
-    right_arm: ArmPair | None = None
+class RecordingRequest(PairRequest):
     dataset_repo_id: str
     single_task: str
     num_episodes: int = 5
@@ -93,24 +80,9 @@ class RecordingRequest(ArmPair):
     test_mode: bool = False  # Skip robot connection for testing
 
     @model_validator(mode="after")
-    def validate_arms(self) -> Self:
-        if (self.arm_mode == "dual") != (self.right_arm is not None):
-            raise ValueError("Dual recording requires exactly two arm pairs")
+    def validate_camera_indices(self) -> Self:
         if self.right_arm is None:
             return self
-        pairs = (self, self.right_arm)
-        ports = [port for pair in pairs for port in (pair.leader_port, pair.follower_port)]
-        if (
-            any(not port.strip() for port in ports)
-            or len({Path(port.strip()).resolve() for port in ports}) != 4
-        ):
-            raise ValueError("Select four distinct serial ports")
-        for field in ("leader_config", "follower_config"):
-            names = [getattr(pair, field) for pair in pairs]
-            if any(not name.strip() or Path(name).name != name for name in names):
-                raise ValueError("Select valid calibration files")
-            if len({Path(name).stem for name in names}) != 2:
-                raise ValueError("Use separate left and right calibration files")
         indices = [cam.get("camera_index", 0) for cam in self.cameras.values()]
         if len(set(indices)) != len(indices):
             raise ValueError("Each physical camera can only be opened once")
@@ -216,30 +188,6 @@ class DualRecordConfig(RecordConfig):
     calibration_pairs: tuple[tuple[str, str], tuple[str, str]]
 
 
-def _make_dual_devices(cfg: DualRecordConfig):
-    from lerobot.robots import make_robot_from_config
-    from lerobot.teleoperators import make_teleoperator_from_config
-
-    # Constructors read the four JSON files immediately. Keep aliases private to
-    # this session so existing CLI calibration files can never be overwritten.
-    with TemporaryDirectory(prefix="lelab-so101-") as directory:
-        root = Path(directory)
-        for side, (leader, follower) in zip(("left", "right"), cfg.calibration_pairs, strict=True):
-            for role, folder, name in (
-                ("leader", device_config.LEADER_CONFIG_PATH, leader),
-                ("follower", device_config.FOLLOWER_CONFIG_PATH, follower),
-            ):
-                shutil.copyfile(Path(folder) / f"{name}.json", root / f"{role}_{side}.json")
-        cfg.robot.calibration_dir = root
-        cfg.teleop.calibration_dir = root
-        robot = make_robot_from_config(cfg.robot)
-        teleop = make_teleoperator_from_config(cfg.teleop)
-        for arm in (robot.left_arm, robot.right_arm, teleop.left_arm, teleop.right_arm):
-            if set(arm.calibration) != set(arm.bus.motors):
-                raise ValueError(f"Incomplete calibration for {arm.id}")
-        return robot, teleop
-
-
 def create_record_config(request: RecordingRequest) -> RecordConfig:
     """Create a RecordConfig from the recording request"""
     from lerobot.utils.constants import HF_LEROBOT_HOME
@@ -256,17 +204,7 @@ def create_record_config(request: RecordingRequest) -> RecordConfig:
     if request.right_arm is not None:
         right = request.right_arm
         right_names = setup_calibration_files(right.leader_config, right.follower_config)
-        robot_config = BiSOFollowerConfig(
-            id="follower",
-            left_arm_config=SOFollowerConfig(port=request.follower_port),
-            right_arm_config=SOFollowerConfig(port=right.follower_port),
-            cameras=camera_configs,
-        )
-        teleop_config = BiSOLeaderConfig(
-            id="leader",
-            left_arm_config=SOLeaderConfig(port=request.leader_port),
-            right_arm_config=SOLeaderConfig(port=right.leader_port),
-        )
+        robot_config, teleop_config = dual_configs(request, right, camera_configs)
     else:
         robot_config = SO101FollowerConfig(
             port=request.follower_port, id=follower_config_name, cameras=camera_configs
@@ -902,7 +840,7 @@ def record_with_web_events(cfg: RecordConfig, web_events: dict) -> LeRobotDatase
     global current_phase, phase_start_time, current_episode, saved_episodes, current_robot
 
     if isinstance(cfg, DualRecordConfig):
-        robot, teleop = _make_dual_devices(cfg)
+        robot, teleop = make_dual_devices(cfg.robot, cfg.teleop, cfg.calibration_pairs)
         devices = [robot.left_arm, robot.right_arm, teleop.left_arm, teleop.right_arm]
     else:
         robot = make_robot_from_config(cfg.robot)
@@ -967,14 +905,7 @@ def record_with_web_events(cfg: RecordConfig, web_events: dict) -> LeRobotDatase
     # through it still leaves buses and cameras open, and the teardown below is
     # what frees them for the next attempt (see issue #50).
     try:
-        for device in devices:
-            logger.info("Connecting %s", device)
-            device.bus.connect()
-
-        # Calibrate each bus with torque disabled before enabling either follower.
-        for device in devices:
-            device.bus.disable_torque()
-            device.bus.write_calibration(device.calibration)
+        connect_buses(devices)
 
         try:
             logger.info("🔧 CAMERA CONNECTION: Connecting cameras...")

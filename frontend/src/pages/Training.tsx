@@ -369,7 +369,7 @@ const MonitoringMode: React.FC<{ jobId: string }> = ({ jobId }) => {
   const { toast } = useToast();
   const navigate = useNavigate();
 
-  const { selectedRecord } = useRobots();
+  const { activeRecord: selectedRecord } = useRobots();
   const [job, setJob] = useState<JobRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);

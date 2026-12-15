@@ -249,6 +249,7 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
 
         <div className="ml-auto flex items-center gap-2">
           <ReplayButton
+            dual={detail.robot_type === "bi_so_follower"}
             repoId={repoId}
             episodeIndex={detail.episode_index}
             onStart={playFromStart}

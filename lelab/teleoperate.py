@@ -18,11 +18,10 @@ import threading
 import time
 from typing import Any
 
-from pydantic import BaseModel
-
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 from lerobot.teleoperators.so_leader import SO101Leader, SO101LeaderConfig
 
+from .bimanual import PairRequest, connect_buses, dual_configs, make_dual_devices
 from .utils.config import setup_calibration_files
 from .utils.devices import follower_lock, safe_disconnect_device
 
@@ -33,13 +32,11 @@ teleoperation_active = False
 teleoperation_thread: threading.Thread | None = None
 current_robot = None
 current_teleop = None
+_stop = threading.Event()
 
 
-class TeleoperateRequest(BaseModel):
-    leader_port: str
-    follower_port: str
-    leader_config: str
-    follower_config: str
+class TeleoperateRequest(PairRequest):
+    pass
 
 
 def get_joint_positions_from_robot(robot) -> dict[str, float]:
@@ -72,6 +69,12 @@ def get_joint_positions_from_robot(robot) -> dict[str, float]:
 
     try:
         observation = robot.get_observation()
+        if "left_shoulder_pan.pos" in observation:
+            return {
+                key.removesuffix(".pos"): math.radians(value)
+                for key, value in observation.items()
+                if key.endswith(".pos")
+            }
 
         joint_positions: dict[str, float] = {}
         debug_rows = []
@@ -105,7 +108,11 @@ def _safe_disconnect(device) -> None:
     Used on the connection-failure cleanup path so one device's failure can't
     leave the other holding its serial port open.
     """
-    safe_disconnect_device(device, logger)
+    if getattr(device, "name", None) in ("bi_so_leader", "bi_so_follower"):
+        for arm in (device.left_arm, device.right_arm):
+            safe_disconnect_device(arm, logger)
+    else:
+        safe_disconnect_device(device, logger)
 
 
 def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=None) -> dict[str, Any]:
@@ -129,6 +136,7 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
             return {"success": False, "message": "Inference is currently active. Stop it first."}
         if _replay.replay_active:
             return {"success": False, "message": "Replay is currently active. Stop it first."}
+        _stop.clear()
         teleoperation_active = True
 
     robot = None
@@ -143,51 +151,60 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
             request.leader_config, request.follower_config
         )
 
-        # Create robot and teleop configs
-        robot_config = SO101FollowerConfig(
-            port=request.follower_port,
-            id=follower_config_name,
-        )
+        if request.right_arm is not None:
+            right = request.right_arm
+            names = (
+                (leader_config_name, follower_config_name),
+                setup_calibration_files(right.leader_config, right.follower_config),
+            )
+            robot, teleop_device = make_dual_devices(*dual_configs(request, right), names)
+            connect_buses([robot.left_arm, robot.right_arm, teleop_device.left_arm, teleop_device.right_arm])
+        else:
+            # Create robot and teleop configs
+            robot_config = SO101FollowerConfig(
+                port=request.follower_port,
+                id=follower_config_name,
+            )
 
-        teleop_config = SO101LeaderConfig(
-            port=request.leader_port,
-            id=leader_config_name,
-        )
+            teleop_config = SO101LeaderConfig(
+                port=request.leader_port,
+                id=leader_config_name,
+            )
 
-        # Connect synchronously. If either device fails to connect, clean up the
-        # other (so its serial port is released) and report the error — do NOT
-        # leave the caller thinking teleoperation started.
-        logger.info("Initializing robot and teleop device...")
-        robot = SO101Follower(robot_config)
-        teleop_device = SO101Leader(teleop_config)
+            # Connect synchronously. If either device fails to connect, clean up the
+            # other (so its serial port is released) and report the error — do NOT
+            # leave the caller thinking teleoperation started.
+            logger.info("Initializing robot and teleop device...")
+            robot = SO101Follower(robot_config)
+            teleop_device = SO101Leader(teleop_config)
 
-        # Connect each arm separately so the error names which one failed and
-        # tells the user what to do, instead of a generic "failed to start".
-        logger.info("Connecting to follower arm...")
-        try:
-            robot.bus.connect()
-        except Exception as e:
-            raise RuntimeError(
-                f"Could not connect to the follower arm on {request.follower_port}. "
-                "Make sure it's plugged in and powered on, then try again."
-            ) from e
+            # Connect each arm separately so the error names which one failed and
+            # tells the user what to do, instead of a generic "failed to start".
+            logger.info("Connecting to follower arm...")
+            try:
+                robot.bus.connect()
+            except Exception as e:
+                raise RuntimeError(
+                    f"Could not connect to the follower arm on {request.follower_port}. "
+                    "Make sure it's plugged in and powered on, then try again."
+                ) from e
 
-        logger.info("Connecting to leader arm...")
-        try:
-            teleop_device.bus.connect()
-        except Exception as e:
-            raise RuntimeError(
-                f"Could not connect to the leader arm on {request.leader_port}. "
-                "Make sure it's plugged in and powered on, then try again."
-            ) from e
+            logger.info("Connecting to leader arm...")
+            try:
+                teleop_device.bus.connect()
+            except Exception as e:
+                raise RuntimeError(
+                    f"Could not connect to the leader arm on {request.leader_port}. "
+                    "Make sure it's plugged in and powered on, then try again."
+                ) from e
 
-        # Feetech motors only store calibration registers with the torque off,
-        # which also opens their EEPROM lock.
-        logger.info("Writing calibration to motors...")
-        robot.bus.disable_torque()
-        robot.bus.write_calibration(robot.calibration)
-        teleop_device.bus.disable_torque()
-        teleop_device.bus.write_calibration(teleop_device.calibration)
+            # Feetech motors only store calibration registers with the torque off,
+            # which also opens their EEPROM lock.
+            logger.info("Writing calibration to motors...")
+            robot.bus.disable_torque()
+            robot.bus.write_calibration(robot.calibration)
+            teleop_device.bus.disable_torque()
+            teleop_device.bus.write_calibration(teleop_device.calibration)
 
         # Connect cameras and configure motors
         logger.info("Connecting cameras and configuring motors...")
@@ -210,7 +227,7 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
                 last_broadcast_time = 0
                 broadcast_interval = 1 / 30  # 30 FPS
 
-                while teleoperation_active:
+                while teleoperation_active and not _stop.is_set():
                     action = teleop_device.get_action()
                     robot.send_action(action)
 
@@ -279,13 +296,14 @@ def handle_stop_teleoperation() -> dict[str, Any]:
         return {"success": False, "message": "No teleoperation session is active"}
 
     logger.info("Stop teleoperation triggered from web interface")
-    teleoperation_active = False
+    _stop.set()
 
     worker = teleoperation_thread
     if worker is not None and worker.is_alive():
         worker.join(timeout=5.0)
         if worker.is_alive():
-            logger.warning("Teleoperation worker did not exit within 5s")
+            return {"success": False, "message": "Waiting for the arms to disconnect"}
+    teleoperation_active = False
     teleoperation_thread = None
 
     return {"success": True, "message": "Teleoperation stopped successfully"}

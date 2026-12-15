@@ -1124,6 +1124,7 @@ class JobRegistry:
         return {
             "policy_type": policy_type,
             "image_features": image_features,
+            "action_shape": ((cfg.get("output_features") or {}).get("action") or {}).get("shape"),
             "requires_task": _policy_requires_task(policy_type),
         }
 

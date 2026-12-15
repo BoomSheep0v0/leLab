@@ -50,7 +50,7 @@ const JobsSection: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
-  const { selectedRecord } = useRobots();
+  const { activeRecord: selectedRecord } = useRobots();
   const [inferenceModalOpen, setInferenceModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [inferenceJob, setInferenceJob] = useState<JobRecord | null>(null);

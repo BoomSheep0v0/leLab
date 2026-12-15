@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { useHfAuth } from "@/contexts/HfAuthContext";
+import { pairedRobot, pairError } from "@/lib/armProfiles";
 import { RobotRecord } from "@/hooks/useRobots";
 import { CameraConfig, cameraConfigurationError, serializeCameras } from "@/lib/cameraConfig";
 import { useCameraBindings } from "@/hooks/useCameraBindings";
@@ -21,7 +22,7 @@ export interface AppendTarget {
  * shared by the Landing page (new dataset) and the dataset browser (append
  * episodes to the dataset being browsed).
  */
-export const useRecording = (selected: RobotRecord | null, records: Record<string, RobotRecord>) => {
+export const useRecording = (selected: RobotRecord | null, records: Record<string, RobotRecord>, preferredRight: string | null = null) => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { auth } = useHfAuth();
@@ -40,16 +41,7 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
   const left = records[leftName] ?? null;
   const right = dual ? records[rightName] ?? null : null;
   const robot = useMemo(() => {
-    if (!left || !dual) return left;
-    const cameras: CameraConfig[] = [];
-    for (const [side, pair] of [["left", left], ["right", right]] as const) {
-      for (const cam of pair?.cameras ?? []) {
-        // A shared overhead camera is opened once, using the left profile.
-        if (cam.device_id && cameras.some((c) => c.device_id === cam.device_id)) continue;
-        cameras.push({ ...cam, id: side + "_" + cam.id, name: side + "_" + cam.name });
-      }
-    }
-    return { ...left, name: left.name + " + " + (right?.name ?? ""), cameras };
+    return left && right && dual ? pairedRobot(left, right) : left;
   }, [left, right, dual]);
   const [refreshed, setRefreshed] = useState<CameraConfig[] | null>(null);
   const cameras = refreshed ?? robot?.cameras ?? [];
@@ -65,22 +57,12 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
   const setup = (enabled: boolean) => {
     changeMode(enabled);
     setLeftName(selected?.name ?? "");
-    setRightName("");
+    setRightName(preferredRight ?? "");
   };
 
-  let configError = "";
-  if (!left?.is_clean || (dual && !right?.is_clean)) {
-    configError = dual ? "Select two calibrated profiles. Each needs a leader and a follower."
-      : "Select a calibrated robot profile.";
-  } else if (right) {
-    const ports = [left.leader_port, left.follower_port, right.leader_port, right.follower_port];
-    if (ports.some((port) => !port.trim()) || new Set(ports).size !== 4) {
-      configError = "The two profiles must use four distinct serial ports.";
-    } else if (left.leader_config === right.leader_config || left.follower_config === right.follower_config) {
-      configError = "Each arm needs its own calibration file. Check both profiles in Calibration.";
-    } else if (!appendTo && new Set(cameras.map((c) => c.camera_index)).size !== cameras.length) {
-      configError = "Two cameras use the same index. Check the camera assignments in Calibration.";
-    }
+  let configError = dual ? pairError(left, right) : left?.is_clean ? "" : "Select a calibrated robot profile.";
+  if (!configError && dual && !appendTo && new Set(cameras.map((c) => c.camera_index)).size !== cameras.length) {
+    configError = "Two cameras use the same index. Check the camera assignments in Calibration.";
   }
   const profiles = Object.values(records).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -97,7 +79,7 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
   const openForNew = (name: string) => {
     setDatasetName(name);
     setAppendTo(null);
-    setup(false);
+    setup(preferredRight !== null);
     setOpen(true);
   };
 

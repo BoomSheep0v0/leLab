@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { pairedRobot } from "@/lib/armProfiles";
 import { useLocation } from "react-router-dom";
 import { useApi } from "@/contexts/ApiContext";
 import { useToast } from "@/hooks/use-toast";
 import { CameraConfig, cameraConfigurationError, loadCameraConfigs } from "@/lib/cameraConfig";
 
 export interface RobotRecord {
+  right?: RobotRecord;
   name: string;
   leader_port: string;
   follower_port: string;
@@ -12,6 +14,13 @@ export interface RobotRecord {
   follower_config: string;
   cameras: CameraConfig[];
   is_clean: boolean;
+}
+
+const RIGHT_KEY = "lelab.rightRobot";
+const SELECTION_CHANGE = "lelab:arm-selection";
+
+function readRight(): string | null {
+  try { return localStorage.getItem(RIGHT_KEY); } catch { return null; }
 }
 
 const SELECTED_KEY = "lelab.selectedRobot";
@@ -41,6 +50,8 @@ export const useRobots = () => {
 
   const [records, setRecords] = useState<Record<string, RobotRecord>>({});
   const [selectedName, setSelectedName] = useState<string | null>(() => readSelected());
+  // null means single. An empty right selection keeps dual mode visibly incomplete.
+  const [rightName, setRightName] = useState<string | null>(readRight);
   const [isLoading, setIsLoading] = useState(false);
 
   // Re-fetch records when location changes (RobotConfigManager mounts only on Landing,
@@ -77,21 +88,38 @@ export const useRobots = () => {
     };
   }, [baseUrl, fetchWithHeaders, location.key, toast]);
 
-  // Persist selection to localStorage
   useEffect(() => {
-    writeSelected(selectedName);
-  }, [selectedName]);
+    const refresh = () => {
+      setSelectedName(readSelected());
+      setRightName(readRight());
+    };
+    window.addEventListener(SELECTION_CHANGE, refresh);
+    return () => window.removeEventListener(SELECTION_CHANGE, refresh);
+  }, []);
+
+  const selectRight = useCallback((name: string | null) => {
+    setRightName(name);
+    try {
+      if (name === null) localStorage.removeItem(RIGHT_KEY);
+      else localStorage.setItem(RIGHT_KEY, name);
+      window.dispatchEvent(new Event(SELECTION_CHANGE));
+    } catch { /* Use the current tab's selection when storage is unavailable. */ }
+  }, []);
 
   const selectRobot = useCallback((name: string) => {
     setSelectedName(name);
+    writeSelected(name);
+    window.dispatchEvent(new Event(SELECTION_CHANGE));
   }, []);
 
   const clearSelection = useCallback(() => {
     setSelectedName(null);
+    writeSelected(null);
+    window.dispatchEvent(new Event(SELECTION_CHANGE));
   }, []);
 
   const createRobot = useCallback(
-    async (rawName: string): Promise<boolean> => {
+    async (rawName: string, side?: "right"): Promise<boolean> => {
       const name = rawName.trim();
       if (!name) {
         toast({ title: "Missing name", description: "Robot name cannot be empty.", variant: "destructive" });
@@ -123,7 +151,8 @@ export const useRobots = () => {
         const data = await res.json();
         if (data.robot) {
           setRecords((prev) => ({ ...prev, [name]: data.robot }));
-          setSelectedName(name);
+          if (side === "right") selectRight(name);
+          else selectRobot(name);
         }
         return true;
       } catch (e) {
@@ -131,7 +160,7 @@ export const useRobots = () => {
         return false;
       }
     },
-    [baseUrl, fetchWithHeaders, toast]
+    [baseUrl, fetchWithHeaders, toast, selectRobot, selectRight]
   );
 
   const deleteRobot = useCallback(
@@ -149,20 +178,27 @@ export const useRobots = () => {
           const { [name]: _omit, ...rest } = prev;
           return rest;
         });
-        setSelectedName((prev) => (prev === name ? null : prev));
+        if (readSelected() === name) clearSelection();
+        if (readRight() === name) selectRight("");
         return true;
       } catch (e) {
         toast({ title: "Network error", description: String(e), variant: "destructive" });
         return false;
       }
     },
-    [baseUrl, fetchWithHeaders, toast]
+    [baseUrl, fetchWithHeaders, toast, selectRight, clearSelection]
   );
 
   const selectedRecord = useMemo(
     () => (selectedName ? records[selectedName] ?? null : null),
     [selectedName, records]
   );
+
+  const right = rightName ? records[rightName] ?? null : null;
+  const activeRecord = useMemo(() => {
+    if (rightName === null) return selectedRecord;
+    return selectedRecord && right ? pairedRobot(selectedRecord, right) : null;
+  }, [selectedRecord, right, rightName]);
 
   const availableNames = useMemo(
     () => Object.keys(records).sort(),
@@ -171,6 +207,9 @@ export const useRobots = () => {
 
   return {
     records,
+    activeRecord,
+    rightName,
+    selectRight,
     selectedName,
     selectedRecord,
     availableNames,

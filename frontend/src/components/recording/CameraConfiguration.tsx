@@ -313,7 +313,7 @@ const CameraConfiguration: React.FC<CameraConfigurationProps> = ({
                 deviceId={previewDeviceId(camera, availableCameras)}
                 paused={streamsPaused}
                 readOnly={readOnly}
-                robotName={robotName}
+                robotName={camera.reference?.profile ?? robotName}
                 onRemove={() => removeCamera(camera.id)}
                 onUpdate={(updates) => updateCamera(camera.id, updates)}
               />
@@ -357,7 +357,7 @@ const CameraPreview: React.FC<CameraPreviewProps> = ({
 }) => {
   const previewRef = useRef<HTMLDivElement>(null);
   const [ghostOpacity, setGhostOpacity] = useState(0.5);
-  const reference = useCameraReference(readOnly ? robotName : undefined, camera.name);
+  const reference = useCameraReference(readOnly ? robotName : undefined, camera.reference?.camera ?? camera.name);
   const rotationError = cameraRotationError(camera);
   const rotation = rotationError ? null : cameraRotation(camera.rotation);
   const output = rotation === null ? null : rotatedDimensions(camera.width, camera.height, rotation);

@@ -22,6 +22,7 @@ import {
   getCheckpointPolicyConfig,
   listJobCheckpoints,
 } from "@/lib/checkpointsApi";
+import { followerRequest } from "@/lib/armProfiles";
 import { startInference } from "@/lib/inferenceApi";
 import CheckpointDropdown from "@/components/jobs/CheckpointDropdown";
 import { useCameraBindings } from "@/hooks/useCameraBindings";
@@ -141,7 +142,14 @@ const InferenceModal: React.FC<Props> = ({
 
   const cameraError = robot ? cameraConfigurationError(robot.cameras ?? []) : null;
 
+  const expected = robot?.right ? 12 : 6;
+  const layoutError = robot && policyConfig && (policyConfig.action_shape || robot.right)
+    && policyConfig.action_shape?.[0] !== expected
+    ? `This selection requires ${expected} actions. Checkpoint size: ${policyConfig.action_shape?.[0] ?? "unknown"}. Check the arm mode on Home.`
+    : null;
+
   const canStart =
+    !layoutError &&
     !!robot &&
     robot.is_clean &&
     !cameraError &&
@@ -151,7 +159,7 @@ const InferenceModal: React.FC<Props> = ({
     !submitting;
 
   const handleStart = async () => {
-    if (!robot || selectedRef == null || !policyConfig || cameraError) return;
+    if (!canStart || !robot || selectedRef == null || !policyConfig || cameraError) return;
     // Setting submitting=true makes every CameraPreview drop its
     // browser stream — required so the rollout subprocess can open the
     // same camera index via OpenCV without colliding on the device.
@@ -159,8 +167,7 @@ const InferenceModal: React.FC<Props> = ({
     await new Promise((r) => setTimeout(r, 300));
     try {
       await startInference(baseUrl, fetchWithHeaders, {
-        follower_port: robot.follower_port,
-        follower_config: robot.follower_config,
+        ...followerRequest(robot),
         policy_ref: selectedRef,
         task,
         cameras: cameraBindings.toCameraDict(DEFAULT_FPS),
@@ -196,7 +203,7 @@ const InferenceModal: React.FC<Props> = ({
         <div className="space-y-6 py-4">
           <DialogDescription className="text-gray-400 text-base leading-relaxed text-center">
             Pick a checkpoint and confirm hardware. The selected policy will
-            drive the follower autonomously for the configured duration.
+            drive the selected arms autonomously for the configured duration.
           </DialogDescription>
           {policyConfig && !BUILTIN_POLICY_TYPES.has(policyConfig.policy_type ?? "") && (
             <p className="text-xs text-gray-500 text-center -mt-3">
@@ -209,6 +216,7 @@ const InferenceModal: React.FC<Props> = ({
             <h3 className="text-lg font-semibold text-white border-b border-gray-700 pb-2">
               Robot Configuration
             </h3>
+            {layoutError && <p role="alert" className="text-sm text-amber-300">{layoutError}</p>}
             {!robot ? (
               <Alert className="bg-amber-900/40 border-amber-700 text-amber-100">
                 <AlertTriangle className="h-4 w-4" />

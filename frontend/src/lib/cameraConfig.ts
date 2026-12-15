@@ -16,6 +16,7 @@ export interface CameraRequest {
 }
 
 export interface CameraConfig extends CameraRequest {
+  reference?: { profile: string; camera: string };
   id: string;
   name: string;
   device_id: string;

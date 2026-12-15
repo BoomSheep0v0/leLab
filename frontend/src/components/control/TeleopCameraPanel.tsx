@@ -24,7 +24,7 @@ const TeleopCameraPanel: React.FC = () => {
   // Bumped by the retry button to remount the feeds (a fresh getUserMedia
   // attempt) — useful if a camera was unplugged and reconnected.
   const [reloadKey, setReloadKey] = useState(0);
-  const { selectedRecord, isLoading: robotsLoading } = useRobots();
+  const { activeRecord: selectedRecord, isLoading: robotsLoading } = useRobots();
   const { cameras: availableCameras } = useAvailableCameras({ enabled });
 
   // Feeds come solely from the robot's configured cameras, streamed by their

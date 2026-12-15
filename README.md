@@ -63,7 +63,7 @@ A page will automatically open in your browser and you are ready to go.
   </table>
 </div>
 
-## SO-101 recording modes
+## Single and dual SO-101 workflows
 
 In Calibration, save a profile for each leader/follower pair. Give each device a separate calibration file.
 Choose Record → Single arm or Dual arm. For dual recording, assign the left and right profiles and check the four ports before starting.
@@ -72,7 +72,18 @@ The arms follow the leaders during the preparation countdown, too.
 Dual mode writes one `bi_so_follower` dataset with left then right state and action values (six per side).
 Camera names start with `left_` or `right_`. A shared browser camera with the same device ID uses the left profile once.
 Use Record more to append in the original mode. Select the same physical sides each time.
-The separate Teleoperate, Replay and Inference screens still use one pair.
+Select Dual arm on Home and use the two profile selectors to create or select each pair.
+Open each side's settings for port discovery, leader/follower calibration, camera rotation and reference images.
+The browser remembers the selection. Check the left and right assignments before each session.
+Recording can override this selection for one session. Return to Home to change the pair used by other tools.
+
+Teleoperate both arms shows two live joint views and optional camera previews.
+In the dataset browser use Play on the selected pair to replay a dual episode.
+Training, browsing, editing and upload use the normal dataset workflow.
+For inference, select a dual checkpoint with 12 actions and bind the expected cameras.
+Replay and inference use only the two followers. Each side still needs a complete saved profile.
+The two arms share a control loop with sequential serial operations. The 3D views show joint motion
+independently and do not model the relative placement of the arms or detect collisions.
 
 ## Camera rotation
 

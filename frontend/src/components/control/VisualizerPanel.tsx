@@ -6,6 +6,7 @@ import UrdfViewer from "../UrdfViewer";
 import Logo from "@/components/Logo";
 
 interface VisualizerPanelProps {
+  dual?: boolean;
   onGoBack: () => void;
   className?: string;
   /** Optional content rendered as a column beside the 3D viewer (e.g. a camera panel). */
@@ -13,6 +14,7 @@ interface VisualizerPanelProps {
 }
 
 const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
+  dual,
   onGoBack,
   className,
   rightSlot,
@@ -39,7 +41,16 @@ const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
           <h2 className="text-xl font-medium text-gray-200">Teleoperation</h2>
         </div>
         <div className="flex-1 bg-black rounded border border-gray-800 min-h-[50vh] lg:min-h-0">
-          <UrdfViewer />
+          {dual ? (
+            <div className="grid h-full grid-cols-1 gap-1 xl:grid-cols-2">
+              {(["left", "right"] as const).map((side) => (
+                <div key={side} className="relative min-h-64 min-w-0 overflow-hidden">
+                  <span className="pointer-events-none absolute left-3 top-3 z-10 rounded bg-gray-900/80 px-2 text-sm capitalize">{side} arm</span>
+                  <UrdfViewer side={side} />
+                </div>
+              ))}
+            </div>
+          ) : <UrdfViewer />}
         </div>
       </div>
       {rightSlot && (

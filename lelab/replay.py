@@ -20,12 +20,11 @@ import threading
 import time
 from typing import Any
 
-from pydantic import BaseModel
-
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 from lerobot.utils.robot_utils import precise_sleep
 
 from . import episode_media
+from .bimanual import FollowerRequest, connect_buses, make_dual_followers
 from .utils.config import setup_follower_calibration_file
 from .utils.devices import follower_lock, safe_disconnect_device
 
@@ -39,9 +38,7 @@ replay_error: str | None = None
 _stop = threading.Event()
 
 
-class ReplayRequest(BaseModel):
-    follower_port: str
-    follower_config: str
+class ReplayRequest(FollowerRequest):
     dataset_repo_id: str
     episode_index: int
 
@@ -51,8 +48,21 @@ def _episode_actions(repo_id: str, episode_index: int) -> tuple[list[dict[str, f
     dataset_dir = episode_media.resolve_dataset_dir(repo_id)
     info = episode_media.read_info(dataset_dir)
     names = info["features"]["action"]["names"]
+    if info.get("robot_type") not in ("bi_so_follower", "so_follower", "so101_follower", "so100_follower"):
+        raise ValueError("Replay requires an SO follower dataset")
+    expected = 12 if info.get("robot_type") == "bi_so_follower" else 6
+    if len(set(names)) != expected or len(names) != expected:
+        raise ValueError("Unexpected SO-101 action layout")
     rows = episode_media.load_episode_actions(dataset_dir, episode_index)
     return [dict(zip(names, row, strict=True)) for row in rows], info["fps"]
+
+
+def _release(robot: Any) -> None:
+    if getattr(robot, "name", None) == "bi_so_follower":
+        for arm in (robot.left_arm, robot.right_arm):
+            safe_disconnect_device(arm, logger)
+    else:
+        safe_disconnect_device(robot, logger)
 
 
 def handle_start_replay(request: ReplayRequest) -> dict[str, Any]:
@@ -80,20 +90,32 @@ def handle_start_replay(request: ReplayRequest) -> dict[str, Any]:
         actions, fps = _episode_actions(request.dataset_repo_id, request.episode_index)
 
         follower_id = setup_follower_calibration_file(request.follower_config)
-        robot = SO101Follower(SO101FollowerConfig(port=request.follower_port, id=follower_id))
-        try:
-            robot.bus.connect()
-        except Exception as e:
-            raise RuntimeError(
-                f"Could not connect to the follower arm on {request.follower_port}. "
-                "Make sure it's plugged in and powered on, then try again."
-            ) from e
-        # Feetech motors only store calibration registers with the torque off.
-        robot.bus.disable_torque()
-        robot.bus.write_calibration(robot.calibration)
+        right = request.right_arm
+        if not actions or fps <= 0:
+            raise ValueError("No playable frames in this episode")
+        if right is not None:
+            right_id = setup_follower_calibration_file(right.follower_config)
+            robot = make_dual_followers(request, right, follower_id, right_id)
+            if set(actions[0]) != set(robot.action_features):
+                raise ValueError("Replay requires all twelve SO-101 joint names")
+            connect_buses([robot.left_arm, robot.right_arm])
+        else:
+            if any(key.startswith(("left_", "right_")) for key in actions[0]):
+                raise ValueError("Select both arms to replay this dataset")
+            robot = SO101Follower(SO101FollowerConfig(port=request.follower_port, id=follower_id))
+            try:
+                robot.bus.connect()
+            except Exception as e:
+                raise RuntimeError(
+                    f"Could not connect to the follower arm on {request.follower_port}. "
+                    "Make sure it's plugged in and powered on, then try again."
+                ) from e
+            # Feetech motors only store calibration registers with the torque off.
+            robot.bus.disable_torque()
+            robot.bus.write_calibration(robot.calibration)
         robot.configure()
     except Exception as e:
-        safe_disconnect_device(robot, logger)
+        _release(robot)
         replay_active = False
         logger.error(f"Failed to start replay: {e}")
         return {"success": False, "message": str(e)}
@@ -112,7 +134,7 @@ def handle_start_replay(request: ReplayRequest) -> dict[str, Any]:
             logger.error(f"Replay failed: {e}")
             replay_error = str(e)
         finally:
-            safe_disconnect_device(robot, logger)
+            _release(robot)
             replay_active = False
             logger.info("Replay ended")
 

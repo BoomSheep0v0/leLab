@@ -16,7 +16,7 @@ const toast = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({ baseUrl: "http://localhost:8000", fetchWithHeaders: () => {} }));
 
 vi.mock("@/contexts/ApiContext", () => ({ useApi: () => api }));
-vi.mock("@/hooks/useRobots", () => ({ useRobots: () => ({ selectedRecord: robot.current }) }));
+vi.mock("@/hooks/useRobots", () => ({ useRobots: () => ({ activeRecord: robot.current }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 vi.mock("@/lib/apiClient", () => ({
   apiRequest: async (_baseUrl: string, _fetcher: unknown, path: string, opts?: { body?: unknown }) => {
@@ -51,9 +51,9 @@ const onEnd = vi.fn();
 const button = (label: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(label));
 
-async function mount() {
+async function mount(dual = false) {
   await act(async () => {
-    root.render(<ReplayButton repoId="local/ds" episodeIndex={2} onStart={onStart} onEnd={onEnd} />);
+    root.render(<ReplayButton dual={dual} repoId="local/ds" episodeIndex={2} onStart={onStart} onEnd={onEnd} />);
   });
 }
 
@@ -145,4 +145,23 @@ test("the footage is told to stop once the replay ends or is stopped", async () 
   backend.active = false;
   await poll();
   expect(onEnd).toHaveBeenCalledOnce();
+});
+
+test("dual replay sends both followers and blocks single-arm selection", async () => {
+  await mount(true);
+  expect(button("Play on")).toBeUndefined();
+  robot.current = {
+    ...calibrated, name: "left + right",
+    right: { ...calibrated, name: "right", follower_port: "/dev/right", follower_config: "right.json" },
+  };
+  await mount(true);
+  await act(async () => button("Play on left + right")!.click());
+  expect(backend.requests.at(-1)).toMatchObject({
+    path: "/start-replay",
+    body: {
+      arm_mode: "dual", follower_port: "/dev/follower",
+      right_arm: { follower_port: "/dev/right", follower_config: "right.json" },
+    },
+  });
+  expect(button("Stop robot")).toBeDefined();
 });

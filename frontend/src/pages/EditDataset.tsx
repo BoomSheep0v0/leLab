@@ -79,8 +79,8 @@ const EditDataset = () => {
     error: detailError,
   } = useEpisodeDetail(repoId, episodeIndex);
 
-  const { selectedRecord, records } = useRobots();
-  const recording = useRecording(selectedRecord, records);
+  const { selectedRecord, records, rightName } = useRobots();
+  const recording = useRecording(selectedRecord, records, rightName);
   // LeRobot only appends episodes recorded with the same robot at the same fps,
   // so resume with the original single or dual SO-101 layout.
   const appendTarget =

@@ -35,6 +35,9 @@ test("recording sends two distinct profiles and restores single-arm defaults", a
   await session.modalProps.onStart();
   expect(navigate).not.toHaveBeenCalled();
   act(() => session.modalProps.arms.selectPair("right", "b"));
+  expect(session.modalProps.cameras.map((cam) => cam.reference)).toEqual([
+    { profile: "a", camera: "wrist" }, { profile: "b", camera: "wrist" },
+  ]);
   await act(async () => session.modalProps.onStart());
   const payload = () => navigate.mock.lastCall?.[1].state.recordingConfig;
   expect(payload()).toMatchObject({ arm_mode: "dual", leader_port: "la", right_arm: { leader_port: "lb" } });

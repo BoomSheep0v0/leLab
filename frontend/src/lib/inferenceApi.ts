@@ -2,6 +2,8 @@ import { Fetcher, apiRequest } from "./apiClient";
 import { CameraRequest } from "./cameraConfig";
 
 export interface StartInferenceRequest {
+  arm_mode?: "dual";
+  right_arm?: { follower_port: string; follower_config: string };
   follower_port: string;
   follower_config: string;
   policy_ref: string;

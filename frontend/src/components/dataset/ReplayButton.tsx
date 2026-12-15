@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useApi } from "@/contexts/ApiContext";
 import { useToast } from "@/hooks/use-toast";
 import { useRobots } from "@/hooks/useRobots";
+import { followerRequest } from "@/lib/armProfiles";
 import { apiRequest } from "@/lib/apiClient";
 
 interface ReplayResponse {
@@ -17,6 +18,7 @@ interface ReplayStatus {
 }
 
 interface ReplayButtonProps {
+  dual?: boolean;
   repoId: string;
   episodeIndex: number;
   /** Called once the arm starts moving, so the footage can run alongside it. */
@@ -29,9 +31,9 @@ interface ReplayButtonProps {
  * Plays the episode's recorded actions on the selected follower arm. Only
  * shown when that arm is ready to move.
  */
-const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onStart, onEnd }) => {
+const ReplayButton: React.FC<ReplayButtonProps> = ({ dual = false, repoId, episodeIndex, onStart, onEnd }) => {
   const { baseUrl, fetchWithHeaders } = useApi();
-  const { selectedRecord: robot } = useRobots();
+  const { activeRecord: robot } = useRobots();
   const { toast } = useToast();
   const [phase, setPhase] = useState<"idle" | "starting" | "playing">("idle");
   // Paging to another episode while the arm connects must not drag the
@@ -100,6 +102,9 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onSta
     );
   }
 
+  if (dual !== !!robot?.right || (dual && !robot?.is_clean)) {
+    return <span className="text-xs text-amber-300">Select {dual ? "two calibrated arms" : "one arm"} on Home to replay</span>;
+  }
   if (!robot?.is_clean) return null;
 
   const start = async () => {
@@ -108,8 +113,7 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onSta
       const res = await apiRequest<ReplayResponse>(baseUrl, fetchWithHeaders, "/start-replay", {
         method: "POST",
         body: {
-          follower_port: robot.follower_port,
-          follower_config: robot.follower_config,
+          ...followerRequest(robot),
           dataset_repo_id: repoId,
           episode_index: episodeIndex,
         },
@@ -142,7 +146,7 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onSta
       ) : (
         <Bot className="h-3.5 w-3.5" />
       )}
-      Play on robot
+      {dual ? "Play on " + robot.name : "Play on robot"}
     </Button>
   );
 };

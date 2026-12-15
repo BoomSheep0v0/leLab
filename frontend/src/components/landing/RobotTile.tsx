@@ -18,6 +18,8 @@ import { RobotRecord } from "@/hooks/useRobots";
 import RobotSelector from "./RobotSelector";
 
 interface RobotTileProps {
+  side?: "Left" | "Right";
+  pairError?: string;
   robot: RobotRecord | null;
   selectedName: string | null;
   availableNames: string[];
@@ -30,6 +32,8 @@ interface RobotTileProps {
 }
 
 const RobotTile: React.FC<RobotTileProps> = ({
+  side,
+  pairError,
   robot,
   selectedName,
   availableNames,
@@ -42,12 +46,13 @@ const RobotTile: React.FC<RobotTileProps> = ({
 }) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const status = robot ? (robot.is_clean ? "Ready" : "Needs configuration") : null;
-  const teleopDisabled = !robot || !robot.is_clean;
+  const teleopDisabled = !robot || !robot.is_clean || !!pairError;
 
   return (
     <div className="bg-gray-800 rounded-lg border border-gray-700 p-3 flex flex-col gap-2 relative">
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0" data-tour="robot-selector">
+          {side && <p className="mb-1 text-xs text-gray-300">{side} arm</p>}
           <RobotSelector
             selectedName={selectedName}
             availableNames={availableNames}
@@ -100,7 +105,10 @@ const RobotTile: React.FC<RobotTileProps> = ({
         )}
       </div>
 
-      {robot && (
+      {side && robot && (
+        <div className="break-all text-xs text-gray-400">{robot.leader_port || "Leader"} → {robot.follower_port || "Follower"}</div>
+      )}
+      {robot && side !== "Left" && (
         <Tooltip>
           <TooltipTrigger asChild>
             <div className="w-full" data-tour="robot-teleop">
@@ -113,7 +121,7 @@ const RobotTile: React.FC<RobotTileProps> = ({
                     : "bg-yellow-500 hover:bg-yellow-600 text-white"
                 }`}
               >
-                Teleoperation
+                {side ? "Teleoperate both arms" : "Teleoperation"}
               </Button>
             </div>
           </TooltipTrigger>

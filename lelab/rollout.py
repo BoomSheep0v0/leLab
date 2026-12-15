@@ -33,12 +33,14 @@ import sys
 import threading
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
-from pydantic import BaseModel, field_validator
+from pydantic import field_validator
 
 from lerobot.utils.device_utils import auto_select_torch_device
 
+from .bimanual import FollowerRequest, stage_calibrations
 from .camera_config import lerobot_camera_settings, validate_camera_rotations
 from .utils.config import setup_follower_calibration_file
 from .utils.devices import follower_lock
@@ -46,9 +48,7 @@ from .utils.devices import follower_lock
 logger = logging.getLogger(__name__)
 
 
-class InferenceRequest(BaseModel):
-    follower_port: str
-    follower_config: str
+class InferenceRequest(FollowerRequest):
     policy_ref: str  # opaque ref returned by /jobs/{id}/checkpoints
     task: str = ""
     cameras: dict[str, dict[str, Any]] = {}
@@ -84,7 +84,7 @@ _STOP_GRACE_S = 5
 _SETUP_STOP_GRACE_S = 60
 
 
-def _pump_stdout(proc: subprocess.Popen, log_handle) -> None:
+def _pump_stdout(proc: subprocess.Popen, log_handle, calibrations: TemporaryDirectory | None = None) -> None:
     """Tee the subprocess's stdout to the log file and watch for the
     rollout-start marker."""
     global _inference_rollout_started_at
@@ -110,6 +110,9 @@ def _pump_stdout(proc: subprocess.Popen, log_handle) -> None:
     finally:
         with contextlib.suppress(Exception):
             log_handle.close()
+        if calibrations is not None:
+            proc.wait()
+            calibrations.cleanup()
 
 
 def _resolve_policy_path(policy_ref: str) -> str:
@@ -291,6 +294,43 @@ def _classify_outcome(rc: int | None, rollout_started: bool, error_text: str | N
     return "failed"
 
 
+def _robot_args(
+    request: InferenceRequest, policy_path: str, follower_id: str, root: Path | None
+) -> list[str]:
+    cfg = _read_policy_config(policy_path)
+    expected = 12 if request.right_arm else 6
+    names = cfg.get("action_feature_names")
+    if names and request.right_arm:
+        joints = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+        if len(names) != 12 or set(names) != {
+            f"{side}_{joint}.pos" for side in ("left", "right") for joint in joints
+        }:
+            raise ValueError("Checkpoint joint names do not match the dual SO-101 layout")
+    for group, key in (("output_features", "action"), ("input_features", "observation.state")):
+        shape = ((cfg.get(group) or {}).get(key) or {}).get("shape")
+        if shape and shape != [expected]:
+            raise ValueError(f"Checkpoint {key} shape {shape} does not match {expected} SO-101 values")
+        if not shape and key == "action" and request.right_arm:
+            raise ValueError("Cannot verify that the checkpoint has 12 action values")
+    if not request.right_arm:
+        return [
+            "--robot.type=so101_follower",
+            f"--robot.port={request.follower_port}",
+            f"--robot.id={follower_id}",
+        ]
+    if root is None:
+        raise ValueError("Missing dual calibration directory")
+    right_id = setup_follower_calibration_file(request.right_arm.follower_config)
+    stage_calibrations(root, "follower", follower_id, right_id)
+    return [
+        "--robot.type=bi_so_follower",
+        "--robot.id=follower",
+        f"--robot.calibration_dir={root}",
+        f"--robot.left_arm_config.port={request.follower_port}",
+        f"--robot.right_arm_config.port={request.right_arm.follower_port}",
+    ]
+
+
 def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
     """Start a one-shot rollout subprocess. Returns a dict — the route
     layer turns it into a JSON response or HTTPException as appropriate."""
@@ -333,6 +373,7 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
     # instead of leaking the file handle (which on Windows also keeps the log
     # locked).
     log_handle = None
+    calibrations = None
     try:
         # `setup_follower_calibration_file` returns the basename without the
         # .json extension. We need that stripped form for `--robot.id`,
@@ -340,6 +381,11 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
         # `calibration_dir / f"{id}.json"`.
         follower_id = setup_follower_calibration_file(request.follower_config)
         policy_path = _resolve_policy_path(request.policy_ref)
+        if request.right_arm:
+            calibrations = TemporaryDirectory(prefix="lelab-inference-")
+        robot_args = _robot_args(
+            request, policy_path, follower_id, Path(calibrations.name) if calibrations else None
+        )
 
         cmd = [
             sys.executable,
@@ -348,9 +394,7 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
             "--strategy.type=base",
             f"--policy.path={policy_path}",
             f"--policy.device={auto_select_torch_device().type}",
-            "--robot.type=so101_follower",
-            f"--robot.port={request.follower_port}",
-            f"--robot.id={follower_id}",
+            *robot_args,
             # JSON-quoted: draccus decodes a string as YAML, so "step 1: grab it" became a dict.
             f"--task={json.dumps(request.task)}",
             f"--duration={request.duration_s}",
@@ -366,7 +410,7 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
 
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
-        # Feed a single newline into stdin so SOFollower.calibrate()'s
+        # Feed one newline per follower into stdin so SOFollower.calibrate()'s
         # `input("Press ENTER to use the calibration file ...")` returns "" and
         # writes the existing calibration to the motors instead of hanging
         # forever waiting for an interactive operator. Subsequent input()
@@ -381,14 +425,14 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
         )
         try:
             assert proc.stdin is not None
-            proc.stdin.write(b"\n")
+            proc.stdin.write(b"\n\n" if request.right_arm else b"\n")
             proc.stdin.flush()
             proc.stdin.close()
         except Exception as exc:
             logger.warning("Failed to seed stdin for inference subprocess: %s", exc)
         threading.Thread(
             target=_pump_stdout,
-            args=(proc, log_handle),
+            args=(proc, log_handle, calibrations),
             name="inference-stdout-pump",
             daemon=True,
         ).start()
@@ -400,6 +444,8 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
         # failing, so the handle isn't leaked.
         if log_handle is not None:
             log_handle.close()
+        if calibrations is not None:
+            calibrations.cleanup()
         with _state_lock:
             inference_active = False
         return {"success": False, "status_code": 500, "message": f"Failed to start inference: {exc}"}

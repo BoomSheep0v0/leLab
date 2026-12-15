@@ -11,6 +11,7 @@ export type ImageFeatures = Record<string, { height: number; width: number }>;
 
 export interface PolicyConfigSummary {
   policy_type: string | null;
+  action_shape?: number[] | null;
   image_features: ImageFeatures;
   requires_task: boolean;
 }

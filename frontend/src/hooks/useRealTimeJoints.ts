@@ -11,6 +11,7 @@ interface JointData {
 interface UseRealTimeJointsProps {
   viewerRef: React.RefObject<URDFViewerElement>;
   enabled?: boolean;
+  prefix?: string;
   websocketUrl?: string;
 }
 
@@ -20,6 +21,7 @@ const MAX_RECONNECT_DELAY_MS = 30000;
 export const useRealTimeJoints = ({
   viewerRef,
   enabled = true,
+  prefix = "",
   websocketUrl,
 }: UseRealTimeJointsProps) => {
   const { wsBaseUrl } = useApi();
@@ -37,13 +39,13 @@ export const useRealTimeJoints = ({
       if (!viewer || typeof viewer.setJointValue !== "function") return;
       Object.entries(joints).forEach(([jointName, value]) => {
         try {
-          viewer.setJointValue(jointName, value);
+          if (jointName.startsWith(prefix)) viewer.setJointValue(jointName.slice(prefix.length), value);
         } catch (error) {
           console.warn(`Failed to set joint ${jointName}:`, error);
         }
       });
     },
-    [viewerRef]
+    [viewerRef, prefix]
   );
 
   useEffect(() => {
