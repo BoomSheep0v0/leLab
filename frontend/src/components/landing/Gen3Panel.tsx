@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApi } from "@/contexts/ApiContext";
 import type { RobotRecord } from "@/hooks/useRobots";
 import type { Gen3Options } from "@/lib/gen3";
+import Gen3Address from "./Gen3Address";
 import RobotSelector from "./RobotSelector";
 
 type Connection = {
@@ -24,6 +25,7 @@ export default function Gen3Panel({ options, update, profile, names, loading, se
   const { baseUrl, fetchWithHeaders } = useApi();
   const [target, setTarget] = useState<Connection | null>(null);
   const [failed, setFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -33,7 +35,7 @@ export default function Gen3Panel({ options, update, profile, names, loading, se
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [baseUrl, fetchWithHeaders]);
-  const ready = target?.sdk_configured && target.password_set;
+  const ready = !editing && target?.sdk_configured && target.password_set;
   const launch = async (monitor: boolean) => {
     setBusy(true);
     try { await start(monitor); } finally { setBusy(false); }
@@ -42,9 +44,10 @@ export default function Gen3Panel({ options, update, profile, names, loading, se
     <div className="space-y-3 rounded-lg border border-gray-700 bg-gray-800 p-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <strong>Kinova Gen3 · 7 axes</strong>
-        <span className="font-mono text-gray-300">{target ? target.ip + ":" + target.port : failed ? "Settings unavailable" : "Loading…"}</span>
+        <span className="font-mono text-gray-300">{target ? (options.ip ?? target.ip) + ":" + (options.port ?? target.port) : failed ? "Settings unavailable" : "Loading…"}</span>
       </div>
-      {target && !ready && <p className="text-amber-300">Set {[
+      {target && <Gen3Address defaults={target} options={options} update={update} editing={setEditing} />}
+      {target && (!target.sdk_configured || !target.password_set) && <p className="text-amber-300">Set {[
         !target.sdk_configured && "KORTEX_PYTHON", !target.password_set && "KINOVA_PASSWORD",
       ].filter(Boolean).join(" and ")} before starting LeLab.</p>}
       <label className="flex items-center gap-2">

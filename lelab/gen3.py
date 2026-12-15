@@ -1,19 +1,49 @@
-"""Kinova Gen3 adapters. Kortex credentials and the target stay on the server."""
+"""Kinova Gen3 adapters. Keep Kortex credentials on the server and bind address overrides to the selected robot."""
 
+import hmac
 import os
+import secrets
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .utils import config
 
 KEYS = tuple(f"joint_id_{i}.pos" for i in range(7)) + ("gripper.pos",)
 
 
+_ADDRESS_KEY = secrets.token_bytes(32)
+
+
+class Gen3Address(BaseModel):
+    ip: IPv4Address
+    port: int = Field(ge=1, le=65535, strict=True)
+    password: SecretStr = Field(default=SecretStr(""), repr=False)
+
+
+def _address_token(ip: str, port: int) -> str:
+    return hmac.digest(_ADDRESS_KEY, f"{ip}:{port}".encode(), "sha256").hex()
+
+
+def authorize_address(address: Gen3Address) -> dict[str, str | int]:
+    target = connection_info()
+    ip = str(address.ip)
+    if (ip, address.port) != (target["ip"], target["port"]):
+        password = os.environ.get("KINOVA_PASSWORD", "")
+        if not password or not hmac.compare_digest(
+            password.encode(), address.password.get_secret_value().encode()
+        ):
+            raise PermissionError("Confirm the Kortex password for the new address")
+    return {"ip": ip, "port": address.port, "address_token": _address_token(ip, address.port)}
+
+
 class Gen3Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    ip: IPv4Address | None = None
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    address_token: str = Field(default="", repr=False)
     motion: bool = False
     speed: float = Field(default=5.0, gt=0, le=20.0)
     wrist: bool = False
@@ -37,9 +67,15 @@ def robot_config(settings: Gen3Settings, cameras: dict | None = None):
         raise ValueError("Set KINOVA_PASSWORD in the terminal that starts LeLab.")
     if not target["sdk_configured"]:
         raise ValueError("Set KORTEX_PYTHON to the Python executable in the Kortex environment.")
+    ip = str(settings.ip) if settings.ip is not None else target["ip"]
+    port = settings.port or target["port"]
+    if (ip, port) != (target["ip"], target["port"]) and not hmac.compare_digest(
+        settings.address_token.encode(), _address_token(ip, port).encode()
+    ):
+        raise ValueError("Apply the Gen3 address again on Home after restarting LeLab.")
     return KinovaGen3Config(
-        ip=target["ip"],
-        port=target["port"],
+        ip=ip,
+        port=port,
         kinova_user=target["user"],
         home_on_connect=False,
         no_op=not settings.motion,

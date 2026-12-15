@@ -66,13 +66,11 @@ A page will automatically open in your browser and you are ready to go.
 ## Kinova Gen3 (seven axes plus gripper)
 
 Use the local LeRobot checkout with its Kinova integration and the isolated Kortex interpreter.
-From the LeRobot root, start the server in Bash. Set the address for your device.
+From the LeRobot root, start the server in Bash. Enter the device address on Home after starting LeLab.
 
 ```bash
 conda activate lerobot
 export KORTEX_PYTHON="$PWD/kinova/.venv/bin/python"
-export KINOVA_IP=192.168.1.10
-export KINOVA_PORT=10000
 export KINOVA_USER=admin
 read -rsp 'Kortex password: ' KINOVA_PASSWORD
 export KINOVA_PASSWORD
@@ -80,11 +78,15 @@ lelab
 unset KINOVA_PASSWORD
 ```
 
-The browser never needs the robot password. Keep the service private. Local users able to access the
+The server never returns the Kortex password to the browser. Keep the service private. Local users able to access the
 LeLab server can submit device requests. On a shared machine restrict access to the device and service
 before starting a session with credentials.
 
-Select **Gen3** on Home. The address and setup indicators reflect the server environment.
+Select **Gen3** on Home. Enter **Robot IP** and **TCP port**, then choose **Apply address**. The defaults are
+192.168.1.10 and 10000, optionally set by KINOVA_IP and KINOVA_PORT. For a different endpoint,
+confirm the Kortex password once. A session token binds the new address and port to this server.
+Reapply after restarting the server. The setting applies to subsequent Gen3 sessions in this tab.
+The integrated wrist stream uses the selected IP with its own RTSP port.
 **Monitor only** reads measured angles in degrees and gripper position without a leader or motion commands.
 The optional wrist stream configures the integrated vision module and opens its color RTSP feed.
 Opening the monitor connects to hardware. Stop the monitor before starting another session.

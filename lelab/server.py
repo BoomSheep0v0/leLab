@@ -42,6 +42,7 @@ from . import camera_reference, datasets as dataset_browser, record as _record
 # Import our custom calibration functionality
 from .calibrate import CalibrationRequest, calibration_manager
 from .episode_media import DatasetNotFoundError, EpisodeNotFoundError
+from .gen3 import Gen3Address, authorize_address
 from .jobs import (
     JobAlreadyRunningError,
     JobNotFoundError,
@@ -631,6 +632,14 @@ def gen3_settings():
     from .gen3 import connection_info
 
     return connection_info()
+
+
+@app.post("/gen3/address")
+def gen3_address(address: Gen3Address):
+    try:
+        return authorize_address(address)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @app.get("/gen3/wrist")

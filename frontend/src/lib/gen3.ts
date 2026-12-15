@@ -1,7 +1,13 @@
 import type { RobotRecord } from "@/hooks/useRobots";
 import type { ImageFeatures } from "./checkpointsApi";
 
-export interface Gen3Options { speed: number; wrist: boolean }
+export interface Gen3Options {
+  speed: number;
+  wrist: boolean;
+  ip?: string;
+  port?: number;
+  address_token?: string;
+}
 export const defaultGen3: Gen3Options = { speed: 5, wrist: false };
 
 export function asGen3(profile: RobotRecord | null, gen3: Gen3Options): RobotRecord {
@@ -13,7 +19,8 @@ export function asGen3(profile: RobotRecord | null, gen3: Gen3Options): RobotRec
 }
 
 export function confirmMotion(options: Gen3Options, operation: string) {
-  return window.confirm(operation + " will move the Gen3 and gripper. Joint limit: " + options.speed +
+  const address = options.ip ? " (" + options.ip + ":" + options.port + ")" : "";
+  return window.confirm(operation + " will move the Gen3" + address + " and gripper. Joint limit: " + options.speed +
     "°/s. Check the initial pose, clear the work area and keep the physical stop within reach. Continue?");
 }
 

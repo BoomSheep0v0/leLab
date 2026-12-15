@@ -159,3 +159,27 @@ def test_input_timeout(rig):
         robot.send_action({"joint_id_0.pos": 10.0, "gripper.pos": 0.5})
         assert sent.wait(1)
         assert robot._target is None
+
+
+def test_browser_address(rig):
+    from fastapi.testclient import TestClient
+
+    from lelab.server import app
+
+    client = TestClient(app)
+    endpoint = {"ip": "192.0.2.40", "port": 12001}
+    assert client.post("/gen3/address", json=endpoint).status_code == 403
+    for bad in ({"ip": "invalid"}, {"port": 0}, {"port": 65536}):
+        assert client.post("/gen3/address", json=endpoint | bad).status_code == 422
+    response = client.post("/gen3/address", json=endpoint | {"password": "fake-test-password"})
+    assert response.status_code == 200
+    assert "fake-test-password" not in response.text
+    settings = gen3.Gen3Settings(**response.json(), motion=True, wrist=True)
+    cfg = gen3.robot_config(settings, {"wrist": gen3.vision_config({"width": 640, "height": 480})})
+    assert (cfg.ip, cfg.port) == ("192.0.2.40", 12001)
+    assert cfg.cameras["wrist"].index_or_path == "rtsp://192.0.2.40/color"
+    cmd = gen3.inference_options(settings, {"output_features": {"action": {"shape": [8]}}}, {})
+    assert "--robot.ip=192.0.2.40" in cmd and "--robot.port=12001" in cmd
+    with pytest.raises(ValueError):
+        gen3.robot_config(settings.model_copy(update={"port": 12002}))
+    assert gen3.connection_info()["ip"] == "192.0.2.10"
