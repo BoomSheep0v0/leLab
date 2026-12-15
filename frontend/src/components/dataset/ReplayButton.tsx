@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useApi } from "@/contexts/ApiContext";
 import { useToast } from "@/hooks/use-toast";
 import { useRobots } from "@/hooks/useRobots";
+import { confirmMotion } from "@/lib/gen3";
 import { followerRequest } from "@/lib/armProfiles";
 import { apiRequest } from "@/lib/apiClient";
 
@@ -18,6 +19,7 @@ interface ReplayStatus {
 }
 
 interface ReplayButtonProps {
+  gen3?: boolean;
   dual?: boolean;
   repoId: string;
   episodeIndex: number;
@@ -31,7 +33,7 @@ interface ReplayButtonProps {
  * Plays the episode's recorded actions on the selected follower arm. Only
  * shown when that arm is ready to move.
  */
-const ReplayButton: React.FC<ReplayButtonProps> = ({ dual = false, repoId, episodeIndex, onStart, onEnd }) => {
+const ReplayButton: React.FC<ReplayButtonProps> = ({ gen3 = false, dual = false, repoId, episodeIndex, onStart, onEnd }) => {
   const { baseUrl, fetchWithHeaders } = useApi();
   const { activeRecord: robot } = useRobots();
   const { toast } = useToast();
@@ -102,12 +104,16 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ dual = false, repoId, episo
     );
   }
 
+  if (gen3 !== !!robot?.gen3) {
+    return <span className="text-xs text-amber-300">Select {gen3 ? "Gen3" : "SO-101"} on Home to replay</span>;
+  }
   if (dual !== !!robot?.right || (dual && !robot?.is_clean)) {
     return <span className="text-xs text-amber-300">Select {dual ? "two calibrated arms" : "one arm"} on Home to replay</span>;
   }
   if (!robot?.is_clean) return null;
 
   const start = async () => {
+    if (robot.gen3 && !confirmMotion(robot.gen3, "Replay")) return;
     setPhase("starting");
     try {
       const res = await apiRequest<ReplayResponse>(baseUrl, fetchWithHeaders, "/start-replay", {
@@ -146,7 +152,7 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ dual = false, repoId, episo
       ) : (
         <Bot className="h-3.5 w-3.5" />
       )}
-      {dual ? "Play on " + robot.name : "Play on robot"}
+      {gen3 ? "Play on Gen3" : dual ? "Play on " + robot.name : "Play on robot"}
     </Button>
   );
 };

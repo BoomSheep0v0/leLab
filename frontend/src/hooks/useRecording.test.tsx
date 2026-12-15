@@ -49,3 +49,36 @@ test("recording sends two distinct profiles and restores single-arm defaults", a
   expect(Object.keys(payload().cameras)).toEqual(["wrist"]);
   act(() => root.unmount());
 });
+
+test("Gen3 uses a leader-only profile and explicitly confirms motion", async () => {
+  const leader = { ...profile("a", 0), follower_config: "", follower_port: "", is_clean: false, cameras: [] };
+  const records = { a: leader };
+  const options = { speed: 2, wrist: true };
+  let session!: ReturnType<typeof useRecording>;
+  function Harness() {
+    session = useRecording(leader, records, "previousRight", options);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  navigate.mockClear();
+  try {
+    await act(async () => root.render(<Harness />));
+    act(() => session.openForNew("gen3"));
+    act(() => session.modalProps.setSingleTask("pass"));
+    expect(session.modalProps.arms.configError).toBe("");
+    await act(async () => session.modalProps.onStart());
+    expect(navigate).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await act(async () => session.modalProps.onStart());
+    const payload = navigate.mock.lastCall?.[1].state.recordingConfig;
+    expect(payload).toMatchObject({
+      arm_mode: "kinova_gen3", gen3: { speed: 2, motion: true, wrist: true },
+      leader_port: "la", cameras: { wrist: { type: "kinova_gen3_vision", fps: 30 } },
+    });
+    expect(payload.right_arm).toBeUndefined();
+  } finally {
+    confirm.mockRestore();
+    act(() => root.unmount());
+  }
+});

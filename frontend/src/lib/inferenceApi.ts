@@ -2,7 +2,8 @@ import { Fetcher, apiRequest } from "./apiClient";
 import { CameraRequest } from "./cameraConfig";
 
 export interface StartInferenceRequest {
-  arm_mode?: "dual";
+  arm_mode?: "dual" | "kinova_gen3";
+  gen3?: { motion: boolean; speed: number; wrist: boolean };
   right_arm?: { follower_port: string; follower_config: string };
   follower_port: string;
   follower_config: string;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { RobotRecord } from "@/hooks/useRobots";
 import { useAvailableCameras } from "@/hooks/useAvailableCameras";
+import { wristCamera, externalFeatures } from "@/lib/gen3";
 import { ImageFeatures } from "@/lib/checkpointsApi";
 import {
   CameraRequest,
@@ -59,8 +60,10 @@ export function useCameraBindings(
     });
   }, [imageFeatures, robot, availableCameras]);
 
+  const integrated = robot?.gen3?.wrist && imageFeatures?.wrist;
+  const externalImages = imageFeatures ? externalFeatures(imageFeatures, robot) : null;
   const allBound =
-    !!imageFeatures && Object.keys(imageFeatures).every((name) => bindings[name] != null);
+    !!externalImages && Object.keys(externalImages).every((name) => bindings[name] != null);
 
   const bind = (name: string, index: number) =>
     setBindings((prev) => ({ ...prev, [name]: index }));
@@ -93,6 +96,10 @@ export function useCameraBindings(
   const toCameraDict = (fps: number) => {
     const cameraDict: Record<string, CameraRequest> = {};
     for (const [name, dims] of Object.entries(imageFeatures ?? {})) {
+      if (name === "wrist" && integrated) {
+        cameraDict[name] = wristCamera(dims.width, dims.height, fps);
+        continue;
+      }
       const idx = bindings[name];
       if (idx == null) continue;
       const rotation = rotationFor(name);
@@ -109,5 +116,5 @@ export function useCameraBindings(
     return cameraDict;
   };
 
-  return { bindings, bind, allBound, availableCameras, rotationFor, setRotation, toCameraDict };
+  return { externalImages, bindings, bind, allBound, availableCameras, rotationFor, setRotation, toCameraDict };
 }

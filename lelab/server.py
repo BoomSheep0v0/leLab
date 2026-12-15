@@ -626,6 +626,25 @@ def recording_status():
     return handle_recording_status()
 
 
+@app.get("/gen3/settings")
+def gen3_settings():
+    from .gen3 import connection_info
+
+    return connection_info()
+
+
+@app.get("/gen3/wrist")
+def gen3_wrist():
+    from . import teleoperate
+
+    if getattr(teleoperate.current_robot, "name", None) != "kinova_gen3":
+        raise HTTPException(status_code=409, detail="No active Gen3 monitor")
+    return StreamingResponse(
+        _record.camera_feed_frames("wrist",monitor=True),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+    )
+
+
 @app.get("/camera-feed/{cam_key}")
 def camera_feed(cam_key: str):
     """Live MJPEG preview of one configured camera during an active recording.

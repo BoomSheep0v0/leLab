@@ -81,6 +81,7 @@ interface RobotRecord {
 const Calibration = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const leaderOnly = !!location.state?.leaderOnly;
   const robotName =
     (location.state as { robot_name?: string } | null)?.robot_name ?? null;
   const { toast } = useToast();
@@ -124,7 +125,7 @@ const Calibration = () => {
       const r = await fetchRobot();
       if (!r || cancelled) return;
       // Default to the first incomplete side in the checklist (leader, then follower).
-      const defaultDevice = !r.leader_config
+      const defaultDevice = leaderOnly || !r.leader_config
         ? "teleop"
         : !r.follower_config
         ? "robot"
@@ -143,7 +144,7 @@ const Calibration = () => {
     return () => {
       cancelled = true;
     };
-  }, [robotName, fetchRobot, toast]);
+  }, [robotName, fetchRobot, toast, leaderOnly]);
 
   // Persist camera changes back to the robot record (debounced).
   const handleCamerasChange = (next: CameraConfig[]) => {
@@ -434,7 +435,7 @@ const Calibration = () => {
     (async () => {
       const r = await fetchRobot();
       if (!r) return;
-      const nextDevice = !r.leader_config
+      const nextDevice = leaderOnly || !r.leader_config
         ? "teleop"
         : !r.follower_config
         ? "robot"
@@ -446,7 +447,7 @@ const Calibration = () => {
           : r.follower_port || ""
       );
     })();
-  }, [calibrationStatus.status, fetchRobot]);
+  }, [calibrationStatus.status, fetchRobot, leaderOnly]);
 
   const handlePortDetection = () => {
     const robotType = deviceType === "robot" ? "follower" : "leader";
@@ -612,7 +613,7 @@ const Calibration = () => {
           <div className="flex items-center gap-3">
             <Logo iconOnly />
             <h1 className="text-3xl font-bold">
-              {robotName ? `Calibrate "${robotName}"` : "Device Calibration"}
+              {leaderOnly ? `SO-101 leader · ${robotName}` : robotName ? `Calibrate "${robotName}"` : "Device Calibration"}
             </h1>
           </div>
         </div>
@@ -655,9 +656,9 @@ const Calibration = () => {
                     <SelectItem value="teleop" className="hover:bg-slate-700">
                       Teleoperator (Leader)
                     </SelectItem>
-                    <SelectItem value="robot" className="hover:bg-slate-700">
+                    {!leaderOnly && <SelectItem value="robot" className="hover:bg-slate-700">
                       Robot (Follower)
-                    </SelectItem>
+                    </SelectItem>}
                   </SelectContent>
                 </Select>
               </div>
@@ -771,7 +772,7 @@ const Calibration = () => {
                       )}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-sm">
+                  {!leaderOnly && <div className="flex items-center gap-2 text-sm">
                     {robot.follower_config ? (
                       <CheckCircle className="w-4 h-4 text-green-400" />
                     ) : (
@@ -789,7 +790,7 @@ const Calibration = () => {
                         <span className="text-slate-500"> · {robot.follower_config}</span>
                       )}
                     </span>
-                  </div>
+                  </div>}
                 </div>
               )}
             </CardContent>

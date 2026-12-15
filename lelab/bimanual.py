@@ -15,6 +15,7 @@ from lerobot.teleoperators import make_teleoperator_from_config
 from lerobot.teleoperators.bi_so_leader import BiSOLeaderConfig
 from lerobot.teleoperators.so_leader import SOLeaderConfig
 
+from .gen3 import Gen3Settings
 from .utils import config
 
 
@@ -49,21 +50,27 @@ def _validate_sides(left: Follower, right: Follower | None, dual: bool) -> None:
 
 
 class FollowerRequest(Follower):
-    arm_mode: Literal["single", "dual"] = "single"
+    arm_mode: Literal["single", "dual", "kinova_gen3"] = "single"
+    gen3: Gen3Settings | None = None
     right_arm: Follower | None = None
 
     @model_validator(mode="after")
     def validate_arms(self) -> Self:
+        if (self.arm_mode == "kinova_gen3") != (self.gen3 is not None):
+            raise ValueError("Gen3 requires matching device settings")
         _validate_sides(self, self.right_arm, self.arm_mode == "dual")
         return self
 
 
 class PairRequest(ArmPair):
-    arm_mode: Literal["single", "dual"] = "single"
+    arm_mode: Literal["single", "dual", "kinova_gen3"] = "single"
+    gen3: Gen3Settings | None = None
     right_arm: ArmPair | None = None
 
     @model_validator(mode="after")
     def validate_arms(self) -> Self:
+        if (self.arm_mode == "kinova_gen3") != (self.gen3 is not None):
+            raise ValueError("Gen3 requires matching device settings")
         _validate_sides(self, self.right_arm, self.arm_mode == "dual")
         return self
 

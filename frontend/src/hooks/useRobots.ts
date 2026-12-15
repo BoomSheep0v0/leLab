@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { asGen3, Gen3Options } from "@/lib/gen3";
 import { pairedRobot } from "@/lib/armProfiles";
 import { useLocation } from "react-router-dom";
 import { useApi } from "@/contexts/ApiContext";
@@ -7,6 +8,7 @@ import { CameraConfig, cameraConfigurationError, loadCameraConfigs } from "@/lib
 
 export interface RobotRecord {
   right?: RobotRecord;
+  gen3?: Gen3Options;
   name: string;
   leader_port: string;
   follower_port: string;
@@ -14,6 +16,12 @@ export interface RobotRecord {
   follower_config: string;
   cameras: CameraConfig[];
   is_clean: boolean;
+}
+
+const GEN3_KEY = "lelab.gen3";
+function readGen3(): Gen3Options | null {
+  try { return JSON.parse(sessionStorage.getItem(GEN3_KEY) ?? "null"); }
+  catch { return null; }
 }
 
 const RIGHT_KEY = "lelab.rightRobot";
@@ -51,6 +59,7 @@ export const useRobots = () => {
   const [records, setRecords] = useState<Record<string, RobotRecord>>({});
   const [selectedName, setSelectedName] = useState<string | null>(() => readSelected());
   // null means single. An empty right selection keeps dual mode visibly incomplete.
+  const [gen3, setGen3] = useState<Gen3Options | null>(readGen3);
   const [rightName, setRightName] = useState<string | null>(readRight);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -92,9 +101,19 @@ export const useRobots = () => {
     const refresh = () => {
       setSelectedName(readSelected());
       setRightName(readRight());
+      setGen3(readGen3());
     };
     window.addEventListener(SELECTION_CHANGE, refresh);
     return () => window.removeEventListener(SELECTION_CHANGE, refresh);
+  }, []);
+
+  const selectGen3 = useCallback((options: Gen3Options | null) => {
+    setGen3(options);
+    try {
+      if (options) sessionStorage.setItem(GEN3_KEY, JSON.stringify(options));
+      else sessionStorage.removeItem(GEN3_KEY);
+      window.dispatchEvent(new Event(SELECTION_CHANGE));
+    } catch { /* Keep the selection for this page. */ }
   }, []);
 
   const selectRight = useCallback((name: string | null) => {
@@ -196,9 +215,10 @@ export const useRobots = () => {
 
   const right = rightName ? records[rightName] ?? null : null;
   const activeRecord = useMemo(() => {
+    if (gen3) return asGen3(selectedRecord, gen3);
     if (rightName === null) return selectedRecord;
     return selectedRecord && right ? pairedRobot(selectedRecord, right) : null;
-  }, [selectedRecord, right, rightName]);
+  }, [selectedRecord, right, rightName, gen3]);
 
   const availableNames = useMemo(
     () => Object.keys(records).sort(),
@@ -208,6 +228,8 @@ export const useRobots = () => {
   return {
     records,
     activeRecord,
+    gen3,
+    selectGen3,
     rightName,
     selectRight,
     selectedName,

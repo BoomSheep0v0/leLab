@@ -32,6 +32,7 @@ from lerobot.robots.so_follower import SO101FollowerConfig
 from lerobot.scripts.lerobot_record import RecordConfig
 from lerobot.teleoperators.so_leader import SO101LeaderConfig
 
+from . import gen3
 from .bimanual import PairRequest, connect_buses, dual_configs, make_dual_devices
 from .camera_config import lerobot_camera_settings, validate_camera_rotations
 from .episode_media import UnreadableDatasetError, ensure_episode_index, resolve_dataset_dir
@@ -153,6 +154,9 @@ def _build_camera_configs(cameras: dict, default_backend) -> dict:
 
     camera_configs: dict = {}
     for camera_name, camera_data in cameras.items():
+        if camera_data.get("type") == "kinova_gen3_vision":
+            camera_configs[camera_name] = gen3.vision_config(camera_data)
+            continue
         if camera_data.get("type") != "opencv":
             logger.warning(
                 f"⚠️ CAMERA CONFIG: Unsupported camera type '{camera_data.get('type')}' for {camera_name}"
@@ -192,16 +196,26 @@ def create_record_config(request: RecordingRequest) -> RecordConfig:
     """Create a RecordConfig from the recording request"""
     from lerobot.utils.constants import HF_LEROBOT_HOME
 
-    # Setup calibration files
-    leader_config_name, follower_config_name = setup_calibration_files(
-        request.leader_config, request.follower_config
-    )
+    if request.gen3 is None:
+        leader_config_name, follower_config_name = setup_calibration_files(
+            request.leader_config, request.follower_config
+        )
+    for name, camera in request.cameras.items():
+        if camera.get("type") == "kinova_gen3_vision" and (
+            not request.gen3 or not request.gen3.wrist or name != "wrist"
+        ):
+            raise ValueError("The integrated camera requires a Gen3 wrist binding")
 
     # Convert the frontend camera dict into OpenCVCameraConfig objects. Backend
     # defaults to the platform pin unless the request overrides it per camera.
     camera_configs = _build_camera_configs(request.cameras, _platform_backend())
 
-    if request.right_arm is not None:
+    if request.gen3 is not None:
+        if not request.gen3.motion:
+            raise ValueError("Confirm Gen3 motion before recording")
+        robot_config = gen3.robot_config(request.gen3, camera_configs)
+        teleop_config = gen3.leader_config(request.leader_port, request.leader_config)
+    elif request.right_arm is not None:
         right = request.right_arm
         right_names = setup_calibration_files(right.leader_config, right.follower_config)
         robot_config, teleop_config = dual_configs(request, right, camera_configs)
@@ -556,7 +570,7 @@ def handle_recording_status() -> dict[str, Any]:
     return status
 
 
-def camera_feed_frames(cam_key: str, fps: float = 15.0):
+def camera_feed_frames(cam_key: str, fps: float = 15.0, *, monitor: bool = False):
     """Yield multipart-MJPEG chunks of one recording camera's latest frames.
 
     Reads via the camera's non-blocking `read_latest()` peek, so it shares the
@@ -575,12 +589,14 @@ def camera_feed_frames(cam_key: str, fps: float = 15.0):
     while recording_active and current_robot is None and time.time() < deadline:
         time.sleep(0.1)
 
-    while recording_active:
+    from . import teleoperate
+
+    while teleoperate.teleoperation_active if monitor else recording_active:
         # Snapshot the module global once per iteration. The recording teardown
         # clears current_robot before it disconnects the cameras, so reading it
         # a single time avoids dereferencing a robot that went away between the
         # check and the access.
-        robot = current_robot
+        robot = teleoperate.current_robot if monitor else current_robot
         if robot is None:
             break
         cam = robot.cameras.get(cam_key)
@@ -905,22 +921,25 @@ def record_with_web_events(cfg: RecordConfig, web_events: dict) -> LeRobotDatase
     # through it still leaves buses and cameras open, and the teardown below is
     # what frees them for the next attempt (see issue #50).
     try:
-        connect_buses(devices)
+        if robot.name == "kinova_gen3":
+            gen3.connect(robot, teleop)
+        else:
+            connect_buses(devices)
 
-        try:
-            logger.info("🔧 CAMERA CONNECTION: Connecting cameras...")
-            for cam in robot.cameras.values():
-                cam.connect()
-            logger.info("✅ CAMERA CONNECTION: Cameras connected successfully")
-        except Exception as e:
-            logger.error(f"❌ CAMERA CONNECTION: Failed to connect cameras: {e}")
-            logger.error("💡 Make sure frontend camera streams are released before recording")
-            raise
+            try:
+                logger.info("🔧 CAMERA CONNECTION: Connecting cameras...")
+                for cam in robot.cameras.values():
+                    cam.connect()
+                logger.info("✅ CAMERA CONNECTION: Cameras connected successfully")
+            except Exception as e:
+                logger.error(f"❌ CAMERA CONNECTION: Failed to connect cameras: {e}")
+                logger.error("💡 Make sure frontend camera streams are released before recording")
+                raise
 
-        logger.info("Configuring motors...")
-        robot.configure()
-        if teleop is not None:
-            teleop.configure()
+            logger.info("Configuring motors...")
+            robot.configure()
+            if teleop is not None:
+                teleop.configure()
         logger.info("✅ Devices ready")
 
         # Expose the connected robot so /camera-feed can stream its cameras'

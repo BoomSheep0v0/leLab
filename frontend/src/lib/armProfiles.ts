@@ -26,6 +26,10 @@ export function pairedRobot(left: RobotRecord, right: RobotRecord): RobotRecord 
 
 export function followerRequest(robot: RobotRecord) {
   const { follower_port, follower_config, right } = robot;
+  if (robot.gen3) return {
+    follower_port: "", follower_config: "", arm_mode: "kinova_gen3" as const,
+    gen3: { ...robot.gen3, motion: true },
+  };
   return {
     follower_port, follower_config,
     ...(right && { arm_mode: "dual" as const,

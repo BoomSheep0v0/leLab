@@ -21,6 +21,7 @@ from typing import Any
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 from lerobot.teleoperators.so_leader import SO101Leader, SO101LeaderConfig
 
+from . import gen3
 from .bimanual import PairRequest, connect_buses, dual_configs, make_dual_devices
 from .utils.config import setup_calibration_files
 from .utils.devices import follower_lock, safe_disconnect_device
@@ -58,6 +59,11 @@ def get_joint_positions_from_robot(robot) -> dict[str, float]:
     Returns:
         Dictionary mapping URDF joint names to radian values
     """
+    if getattr(robot, "name", None) == "kinova_gen3":
+        # Gen3 is displayed as measured angles in degrees and a normalized gripper.
+        obs = robot.get_observation()
+        return {key: float(obs[key]) for key in gen3.KEYS}
+
     motor_names = (
         "shoulder_pan",
         "shoulder_lift",
@@ -146,73 +152,89 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
             f"Starting teleoperation with leader port: {request.leader_port}, follower port: {request.follower_port}"
         )
 
-        # Setup calibration files
-        leader_config_name, follower_config_name = setup_calibration_files(
-            request.leader_config, request.follower_config
-        )
+        if request.gen3 is not None:
+            from lerobot.robots import make_robot_from_config
+            from lerobot.teleoperators import make_teleoperator_from_config
 
-        if request.right_arm is not None:
-            right = request.right_arm
-            names = (
-                (leader_config_name, follower_config_name),
-                setup_calibration_files(right.leader_config, right.follower_config),
+            cameras = (
+                {"wrist": gen3.vision_config({"width": 640, "height": 480})} if request.gen3.wrist else {}
             )
-            robot, teleop_device = make_dual_devices(*dual_configs(request, right), names)
-            connect_buses([robot.left_arm, robot.right_arm, teleop_device.left_arm, teleop_device.right_arm])
+            robot = make_robot_from_config(gen3.robot_config(request.gen3, cameras))
+            if request.gen3.motion:
+                teleop_device = make_teleoperator_from_config(
+                    gen3.leader_config(request.leader_port, request.leader_config)
+                )
+            gen3.connect(robot, teleop_device)
         else:
-            # Create robot and teleop configs
-            robot_config = SO101FollowerConfig(
-                port=request.follower_port,
-                id=follower_config_name,
+            # Setup calibration files
+            leader_config_name, follower_config_name = setup_calibration_files(
+                request.leader_config, request.follower_config
             )
 
-            teleop_config = SO101LeaderConfig(
-                port=request.leader_port,
-                id=leader_config_name,
-            )
+            if request.right_arm is not None:
+                right = request.right_arm
+                names = (
+                    (leader_config_name, follower_config_name),
+                    setup_calibration_files(right.leader_config, right.follower_config),
+                )
+                robot, teleop_device = make_dual_devices(*dual_configs(request, right), names)
+                connect_buses(
+                    [robot.left_arm, robot.right_arm, teleop_device.left_arm, teleop_device.right_arm]
+                )
+            else:
+                # Create robot and teleop configs
+                robot_config = SO101FollowerConfig(
+                    port=request.follower_port,
+                    id=follower_config_name,
+                )
 
-            # Connect synchronously. If either device fails to connect, clean up the
-            # other (so its serial port is released) and report the error — do NOT
-            # leave the caller thinking teleoperation started.
-            logger.info("Initializing robot and teleop device...")
-            robot = SO101Follower(robot_config)
-            teleop_device = SO101Leader(teleop_config)
+                teleop_config = SO101LeaderConfig(
+                    port=request.leader_port,
+                    id=leader_config_name,
+                )
 
-            # Connect each arm separately so the error names which one failed and
-            # tells the user what to do, instead of a generic "failed to start".
-            logger.info("Connecting to follower arm...")
-            try:
-                robot.bus.connect()
-            except Exception as e:
-                raise RuntimeError(
-                    f"Could not connect to the follower arm on {request.follower_port}. "
-                    "Make sure it's plugged in and powered on, then try again."
-                ) from e
+                # Connect synchronously. If either device fails to connect, clean up the
+                # other (so its serial port is released) and report the error — do NOT
+                # leave the caller thinking teleoperation started.
+                logger.info("Initializing robot and teleop device...")
+                robot = SO101Follower(robot_config)
+                teleop_device = SO101Leader(teleop_config)
 
-            logger.info("Connecting to leader arm...")
-            try:
-                teleop_device.bus.connect()
-            except Exception as e:
-                raise RuntimeError(
-                    f"Could not connect to the leader arm on {request.leader_port}. "
-                    "Make sure it's plugged in and powered on, then try again."
-                ) from e
+                # Connect each arm separately so the error names which one failed and
+                # tells the user what to do, instead of a generic "failed to start".
+                logger.info("Connecting to follower arm...")
+                try:
+                    robot.bus.connect()
+                except Exception as e:
+                    raise RuntimeError(
+                        f"Could not connect to the follower arm on {request.follower_port}. "
+                        "Make sure it's plugged in and powered on, then try again."
+                    ) from e
 
-            # Feetech motors only store calibration registers with the torque off,
-            # which also opens their EEPROM lock.
-            logger.info("Writing calibration to motors...")
-            robot.bus.disable_torque()
-            robot.bus.write_calibration(robot.calibration)
-            teleop_device.bus.disable_torque()
-            teleop_device.bus.write_calibration(teleop_device.calibration)
+                logger.info("Connecting to leader arm...")
+                try:
+                    teleop_device.bus.connect()
+                except Exception as e:
+                    raise RuntimeError(
+                        f"Could not connect to the leader arm on {request.leader_port}. "
+                        "Make sure it's plugged in and powered on, then try again."
+                    ) from e
 
-        # Connect cameras and configure motors
-        logger.info("Connecting cameras and configuring motors...")
-        for cam in robot.cameras.values():
-            cam.connect()
-        robot.configure()
-        teleop_device.configure()
-        logger.info("Successfully connected to both devices")
+                # Feetech motors only store calibration registers with the torque off,
+                # which also opens their EEPROM lock.
+                logger.info("Writing calibration to motors...")
+                robot.bus.disable_torque()
+                robot.bus.write_calibration(robot.calibration)
+                teleop_device.bus.disable_torque()
+                teleop_device.bus.write_calibration(teleop_device.calibration)
+
+            # Connect cameras and configure motors
+            logger.info("Connecting cameras and configuring motors...")
+            for cam in robot.cameras.values():
+                cam.connect()
+            robot.configure()
+            teleop_device.configure()
+            logger.info("Successfully connected to both devices")
 
         current_robot = robot
         current_teleop = teleop_device
@@ -228,8 +250,9 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
                 broadcast_interval = 1 / 30  # 30 FPS
 
                 while teleoperation_active and not _stop.is_set():
-                    action = teleop_device.get_action()
-                    robot.send_action(action)
+                    if teleop_device is not None:
+                        action = teleop_device.get_action()
+                        robot.send_action(action)
 
                     current_time = time.time()
                     if current_time - last_broadcast_time >= broadcast_interval:
@@ -244,9 +267,11 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
                                 websocket_manager.broadcast_joint_data_sync(joint_data)
                             last_broadcast_time = current_time
                         except Exception as e:
+                            if request.gen3 is not None:
+                                raise
                             logger.error(f"Error broadcasting joint data: {e}")
 
-                    time.sleep(0.001)
+                    time.sleep(0.01 if request.gen3 else 0.001)
             except Exception as e:
                 logger.error(f"Error during teleoperation loop: {e}")
             finally:
@@ -267,6 +292,7 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
             "message": "Teleoperation started successfully",
             "leader_port": request.leader_port,
             "follower_port": request.follower_port,
+            "arm_mode": request.arm_mode,
         }
 
     except Exception as e:

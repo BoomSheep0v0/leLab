@@ -63,6 +63,49 @@ A page will automatically open in your browser and you are ready to go.
   </table>
 </div>
 
+## Kinova Gen3 (seven axes plus gripper)
+
+Use the local LeRobot checkout with its Kinova integration and the isolated Kortex interpreter.
+From the LeRobot root, start the server in Bash. Set the address for your device.
+
+```bash
+conda activate lerobot
+export KORTEX_PYTHON="$PWD/kinova/.venv/bin/python"
+export KINOVA_IP=192.168.1.10
+export KINOVA_PORT=10000
+export KINOVA_USER=admin
+read -rsp 'Kortex password: ' KINOVA_PASSWORD
+export KINOVA_PASSWORD
+lelab
+unset KINOVA_PASSWORD
+```
+
+The browser never needs the robot password. Keep the service private. Local users able to access the
+LeLab server can submit device requests. On a shared machine restrict access to the device and service
+before starting a session with credentials.
+
+Select **Gen3** on Home. The address and setup indicators reflect the server environment.
+**Monitor only** reads measured angles in degrees and gripper position without a leader or motion commands.
+The optional wrist stream configures the integrated vision module and opens its color RTSP feed.
+Opening the monitor connects to hardware. Stop the monitor before starting another session.
+
+For demonstrations select or create a profile and configure its SO-101 leader and optional USB cameras.
+Only the leader needs calibration. The Gen3 uses factory calibration. Leave the external camera name
+`wrist` free when using the integrated camera. New recordings use 640 × 480 at 30 FPS for that stream.
+Append and inference bind a feature named `wrist` to the integrated camera if enabled and otherwise
+offer normal external camera bindings. For other camera names use the external bindings.
+
+Teleoperation and recording use the Gen3 SO-101 mapping. Check the starting pose, axis directions and
+offsets before allowing motion. The preparation and reset phases also follow the leader.
+The initial joint command limit is 5 degrees per second. It is configurable up to 20 in the UI.
+A software limit on joint speeds does not restrict tool velocity or detect collisions.
+The tracker attempts a zero-speed command after 0.5 s without a fresh target while feedback is running.
+This cannot stop motion if the transport is blocked. Keep a physical stop available.
+
+Replay and inference need no leader. Use Gen3 episodes and checkpoints with eight values ordered as
+joint_id_0.pos through joint_id_6.pos (degrees), then gripper.pos (0 to 1). Verify ordering for checkpoints
+without joint names. Use the existing workflow for dataset editing, upload and training.
+
 ## Single and dual SO-101 workflows
 
 In Calibration, save a profile for each leader/follower pair. Give each device a separate calibration file.

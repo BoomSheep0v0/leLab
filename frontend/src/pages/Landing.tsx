@@ -24,6 +24,7 @@ const Landing = () => {
 
   const {
     records,
+    gen3, selectGen3,
     rightName,
     selectRight,
     selectedName,
@@ -37,7 +38,7 @@ const Landing = () => {
 
   const { datasets, loading: datasetsLoading } = useDatasets();
 
-  const recording = useRecording(selectedRecord, records, rightName);
+  const recording = useRecording(selectedRecord, records, rightName, gen3);
 
   const navigate = useNavigate();
 
@@ -68,11 +69,12 @@ const Landing = () => {
       <LandingTopBar />
 
       <div
-        className={`${rightName === null ? "sticky" : "lg:sticky"} z-20 bg-black/95 backdrop-blur supports-[backdrop-filter]:bg-black/70 border-b border-gray-800`}
+        className={`${rightName === null && !gen3 ? "sticky" : "lg:sticky"} z-20 bg-black/95 backdrop-blur supports-[backdrop-filter]:bg-black/70 border-b border-gray-800`}
         style={{ top: "var(--lelab-topbar-h)" }}
       >
         <div className="mx-auto max-w-7xl px-4 py-4 grid gap-4 grid-cols-1 lg:grid-cols-[1.2fr_2fr]">
           <RobotConfigManager
+            gen3={gen3} selectGen3={selectGen3}
             rightName={rightName}
             selectRight={selectRight}
             records={records}

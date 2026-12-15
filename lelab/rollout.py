@@ -40,6 +40,7 @@ from pydantic import field_validator
 
 from lerobot.utils.device_utils import auto_select_torch_device
 
+from . import gen3
 from .bimanual import FollowerRequest, stage_calibrations
 from .camera_config import lerobot_camera_settings, validate_camera_rotations
 from .utils.config import setup_follower_calibration_file
@@ -298,6 +299,8 @@ def _robot_args(
     request: InferenceRequest, policy_path: str, follower_id: str, root: Path | None
 ) -> list[str]:
     cfg = _read_policy_config(policy_path)
+    if request.gen3:
+        return gen3.inference_options(request.gen3, cfg, request.cameras)
     expected = 12 if request.right_arm else 6
     names = cfg.get("action_feature_names")
     if names and request.right_arm:
@@ -379,7 +382,7 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
         # .json extension. We need that stripped form for `--robot.id`,
         # because lerobot appends `.json` itself when constructing
         # `calibration_dir / f"{id}.json"`.
-        follower_id = setup_follower_calibration_file(request.follower_config)
+        follower_id = "" if request.gen3 else setup_follower_calibration_file(request.follower_config)
         policy_path = _resolve_policy_path(request.policy_ref)
         if request.right_arm:
             calibrations = TemporaryDirectory(prefix="lelab-inference-")
@@ -400,7 +403,7 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
             f"--duration={request.duration_s}",
             *_rollout_inference_args(policy_path),
         ]
-        if request.cameras:
+        if request.cameras or request.gen3:
             cmd.append(f"--robot.cameras={_format_cameras_arg(request.cameras)}")
 
         log_dir = Path.home() / ".cache" / "huggingface" / "lerobot" / "inference_logs"

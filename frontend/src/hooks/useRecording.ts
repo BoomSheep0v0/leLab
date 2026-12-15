@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { useHfAuth } from "@/contexts/HfAuthContext";
+import { asGen3, confirmMotion, Gen3Options, wristCamera } from "@/lib/gen3";
 import { pairedRobot, pairError } from "@/lib/armProfiles";
 import { RobotRecord } from "@/hooks/useRobots";
 import { CameraConfig, cameraConfigurationError, serializeCameras } from "@/lib/cameraConfig";
@@ -10,6 +11,7 @@ import { ImageFeatures } from "@/lib/checkpointsApi";
 
 /** An existing local dataset that new episodes get appended to. */
 export interface AppendTarget {
+  gen3?: boolean;
   dual?: boolean;
   repoId: string;
   numEpisodes: number;
@@ -22,7 +24,7 @@ export interface AppendTarget {
  * shared by the Landing page (new dataset) and the dataset browser (append
  * episodes to the dataset being browsed).
  */
-export const useRecording = (selected: RobotRecord | null, records: Record<string, RobotRecord>, preferredRight: string | null = null) => {
+export const useRecording = (selected: RobotRecord | null, records: Record<string, RobotRecord>, preferredRight: string | null = null, gen3: Gen3Options | null = null) => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { auth } = useHfAuth();
@@ -39,10 +41,11 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
   const [leftName, setLeftName] = useState("");
   const [rightName, setRightName] = useState("");
   const left = records[leftName] ?? null;
-  const right = dual ? records[rightName] ?? null : null;
+  const right = dual && !gen3 ? records[rightName] ?? null : null;
   const robot = useMemo(() => {
+    if (gen3) return asGen3(left, gen3);
     return left && right && dual ? pairedRobot(left, right) : left;
-  }, [left, right, dual]);
+  }, [left, right, dual, gen3]);
   const [refreshed, setRefreshed] = useState<CameraConfig[] | null>(null);
   const cameras = refreshed ?? robot?.cameras ?? [];
   const selectPair = (side: "left" | "right", name: string) => {
@@ -64,6 +67,14 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
   if (!configError && dual && !appendTo && new Set(cameras.map((c) => c.camera_index)).size !== cameras.length) {
     configError = "Two cameras use the same index. Check the camera assignments in Calibration.";
   }
+  if (gen3) {
+    configError = !left?.leader_config || !left.leader_port ? "Select a calibrated SO-101 leader." :
+      gen3.wrist && !appendTo && cameras.some((cam) => cam.name === "wrist")
+        ? "Rename the external wrist camera or turn off the Gen3 wrist stream on Home." : "";
+  }
+  if (appendTo && !!appendTo.gen3 !== !!gen3) {
+    configError = "Select the matching robot mode on Home before appending.";
+  }
   const profiles = Object.values(records).sort((a, b) => a.name.localeCompare(b.name));
 
   const releaseStreamsRef = useRef<(() => void) | null>(null);
@@ -79,7 +90,7 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
   const openForNew = (name: string) => {
     setDatasetName(name);
     setAppendTo(null);
-    setup(preferredRight !== null);
+    setup(!gen3 && preferredRight !== null);
     setOpen(true);
   };
 
@@ -130,6 +141,7 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
 
     // An appended dataset keeps its exact on-disk id: the backend only stamps
     // a timestamp onto new recordings.
+    if (gen3 && !confirmMotion(gen3, "Recording (including the preparation countdown)")) return;
     const datasetRepoId = appendTo
       ? appendTo.repoId
       : auth.status === "authenticated"
@@ -161,8 +173,11 @@ export const useRecording = (selected: RobotRecord | null, records: Record<strin
         )
       : serializeCameras(cameras);
 
+    if (gen3?.wrist && !appendTo) cameraDict.wrist = wristCamera();
+
     const recordingConfig = {
-      arm_mode: dual ? "dual" : "single",
+      arm_mode: gen3 ? "kinova_gen3" : dual ? "dual" : "single",
+      ...(gen3 && { gen3: {...gen3, motion:true} }),
       ...(right && { right_arm: {
         leader_port: right.leader_port,
         follower_port: right.follower_port,

@@ -4,9 +4,13 @@ import { useApi } from "@/contexts/ApiContext";
 import { useToast } from "@/hooks/use-toast";
 import { RobotRecord } from "@/hooks/useRobots";
 import { pairError } from "@/lib/armProfiles";
+import Gen3Panel from "./Gen3Panel";
+import { asGen3, confirmMotion, defaultGen3, Gen3Options } from "@/lib/gen3";
 import RobotTile from "./RobotTile";
 
 interface RobotConfigManagerProps {
+  gen3: Gen3Options | null;
+  selectGen3: (value: Gen3Options | null) => void;
   records: Record<string, RobotRecord>;
   rightName: string | null;
   selectRight: (name: string | null) => void;
@@ -20,7 +24,7 @@ interface RobotConfigManagerProps {
 }
 
 const RobotConfigManager: React.FC<RobotConfigManagerProps> = ({
-  records, rightName, selectRight,
+  gen3, selectGen3, records, rightName, selectRight,
   selectedName,
   selectedRecord,
   availableNames,
@@ -33,22 +37,24 @@ const RobotConfigManager: React.FC<RobotConfigManagerProps> = ({
   const { baseUrl, fetchWithHeaders } = useApi();
   const { toast } = useToast();
 
-  const dual = rightName !== null;
-  const right = rightName ? records[rightName] : null;
+  const dual = !gen3 && rightName !== null;
+  const right = dual && rightName ? records[rightName] : null;
   const issue = dual ? pairError(selectedRecord, right) : "";
   const handleConfigure = (name: string) => {
-    navigate("/calibration", { state: { robot_name: name } });
+    navigate("/calibration", { state: { robot_name: name, leaderOnly: !!gen3 } });
   };
 
-  const handleTeleop = async () => {
-    if (issue || !selectedRecord) return;
-    const robot = selectedRecord;
+  const handleTeleop = async (monitor = false) => {
+    const robot = gen3 ? asGen3(selectedRecord, gen3) : selectedRecord;
+    if (issue || !robot) return;
+    if (gen3 && !monitor && !confirmMotion(gen3, "Teleoperation")) return;
 
     try {
       const res = await fetchWithHeaders(`${baseUrl}/move-arm`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(gen3 && { arm_mode: "kinova_gen3", gen3: { ...gen3, motion: !monitor } }),
           ...(right && {
             arm_mode: "dual",
             right_arm: {
@@ -71,7 +77,7 @@ const RobotConfigManager: React.FC<RobotConfigManagerProps> = ({
           title: "Teleoperation Started",
           description: data.message || `Started teleoperation for ${robot.name}.`,
         });
-        navigate("/teleoperation", { state: { dual } });
+        navigate("/teleoperation", { state: { dual, gen3, monitor } });
       } else {
         toast({
           title: "Error Starting Teleoperation",
@@ -90,13 +96,19 @@ const RobotConfigManager: React.FC<RobotConfigManagerProps> = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex gap-1 rounded-lg bg-gray-900 p-1" role="group" aria-label="SO-101 mode">
-        {["Single arm", "Dual arm"].map((label, index) => (
-          <button type="button" key={label} aria-pressed={dual === (index === 1)}
+      <div className="flex gap-1 rounded-lg bg-gray-900 p-1" role="group" aria-label="Robot mode">
+        {["Single arm", "Dual arm", "Gen3"].map((label, index) => (
+          <button type="button" key={label} aria-pressed={index === (gen3 ? 2 : dual ? 1 : 0)}
             className="flex-1 rounded-md py-1.5 text-sm text-gray-400 aria-pressed:bg-gray-700 aria-pressed:text-white"
-            onClick={() => selectRight(index === 0 ? null : rightName ?? "")}>{label}</button>
+            onClick={() => {
+              selectGen3(index === 2 ? gen3 ?? defaultGen3 : null);
+              if (index !== 2) selectRight(index === 0 ? null : rightName ?? "");
+            }}>{label}</button>
         ))}
       </div>
+      {gen3 ? <Gen3Panel options={gen3} update={selectGen3} profile={selectedRecord}
+        names={availableNames} loading={isLoading} select={selectRobot} create={createRobot}
+        configure={handleConfigure} start={handleTeleop} /> : (
       <RobotTile
         side={dual ? "Left" : undefined}
         robot={selectedRecord}
@@ -106,9 +118,9 @@ const RobotConfigManager: React.FC<RobotConfigManagerProps> = ({
         onSelect={selectRobot}
         onCreateNew={createRobot}
         onConfigure={handleConfigure}
-        onTeleop={handleTeleop}
+        onTeleop={() => handleTeleop(false)}
         onDelete={deleteRobot}
-      />
+      />)}
       {dual && (
         <RobotTile
           side="Right"
@@ -120,7 +132,7 @@ const RobotConfigManager: React.FC<RobotConfigManagerProps> = ({
           onSelect={selectRight}
           onCreateNew={(name) => createRobot(name, "right")}
           onConfigure={handleConfigure}
-          onTeleop={handleTeleop}
+          onTeleop={() => handleTeleop(false)}
           onDelete={deleteRobot}
         />
       )}

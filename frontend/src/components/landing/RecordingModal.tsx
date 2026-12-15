@@ -113,7 +113,9 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
               <h3 className="text-lg font-semibold text-white border-b border-gray-700 pb-2">
                 Robot Configuration
               </h3>
-              <div role="group" aria-label="Recording mode" className="flex rounded-lg bg-gray-950 p-1">
+              {robot?.gen3 ? (
+                <p className="text-sm text-blue-200">Kinova Gen3 · {robot.gen3.speed}°/s · {robot.gen3.wrist ? "Integrated wrist enabled" : "External cameras only"}</p>
+              ) : <div role="group" aria-label="Recording mode" className="flex rounded-lg bg-gray-950 p-1">
                 {["Single arm", "Dual arm"].map((label, index) => {
                   const active = arms.dual === (index === 1);
                   return (
@@ -126,7 +128,7 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
                     </button>
                   );
                 })}
-              </div>
+              </div>}
               {appendTo && <p className="text-xs text-gray-400">Recording mode follows the dataset.</p>}
               <div className={arms.dual ? "grid gap-3 sm:grid-cols-2" : ""}>
                 {(["left", "right"] as const).map((side) => {
@@ -136,22 +138,22 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
                   return (
                     <div key={side} className="min-w-0 space-y-2">
                       <Label htmlFor={side + "-profile"}>
-                        {!arms.dual ? "Robot profile" : side === "left" ? "Left arm" : "Right arm"}
+                        {robot?.gen3 ? "SO-101 leader" : !arms.dual ? "Robot profile" : side === "left" ? "Left arm" : "Right arm"}
                       </Label>
                       <select id={side + "-profile"} value={name}
                         onChange={(event) => arms.selectPair(side, event.target.value)}
                         className="w-full rounded-md border border-gray-700 bg-gray-800 p-2 text-sm text-white">
                         <option value="">Select a profile</option>
                         {arms.profiles.map((item) => (
-                          <option key={item.name} value={item.name} disabled={!item.is_clean}>
-                            {item.name}{!item.is_clean && " (calibration needed)"}
+                          <option key={item.name} value={item.name} disabled={robot?.gen3 ? !item.leader_config || !item.leader_port : !item.is_clean}>
+                            {item.name}{(robot?.gen3 ? !item.leader_config : !item.is_clean) && " (calibration needed)"}
                           </option>
                         ))}
                       </select>
                       {profile && (
                         <div className="break-all text-xs leading-5 text-gray-400">
                           <div>Leader · {profile.leader_port}</div>
-                          <div>Follower · {profile.follower_port}</div>
+                          {!robot?.gen3 && <div>Follower · {profile.follower_port}</div>}
                         </div>
                       )}
                     </div>
@@ -293,8 +295,9 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
                     Bind a physical camera to each camera the dataset was
                     recorded with. Resolution comes from the dataset.
                   </p>
+                  {robot?.gen3?.wrist && appendTo.imageFeatures.wrist && <p>Wrist · Kinova integrated camera</p>}
                   <CameraBindings
-                    imageFeatures={appendTo.imageFeatures}
+                    imageFeatures={cameraBindings.externalImages ?? appendTo.imageFeatures}
                     bindings={cameraBindings.bindings}
                     onBind={cameraBindings.bind}
                     rotationFor={cameraBindings.rotationFor}

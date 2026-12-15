@@ -79,14 +79,15 @@ const EditDataset = () => {
     error: detailError,
   } = useEpisodeDetail(repoId, episodeIndex);
 
-  const { selectedRecord, records, rightName } = useRobots();
-  const recording = useRecording(selectedRecord, records, rightName);
+  const { selectedRecord, records, rightName, gen3 } = useRobots();
+  const recording = useRecording(selectedRecord, records, rightName, gen3);
   // LeRobot only appends episodes recorded with the same robot at the same fps,
   // so resume with the original single or dual SO-101 layout.
   const appendTarget =
-    repoId && data?.success && data.fps && (data.robot_type === FOLLOWER_ROBOT_TYPE || data.robot_type === "bi_so_follower")
+    repoId && data?.success && data.fps && (data.robot_type === FOLLOWER_ROBOT_TYPE || data.robot_type === "bi_so_follower" || data.robot_type === "kinova_gen3")
       ? {
           repoId,
+          gen3: data.robot_type === "kinova_gen3",
           dual: data.robot_type === "bi_so_follower",
           numEpisodes: data.total_episodes,
           fps: data.fps,

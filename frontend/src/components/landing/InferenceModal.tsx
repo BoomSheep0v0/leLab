@@ -22,6 +22,7 @@ import {
   getCheckpointPolicyConfig,
   listJobCheckpoints,
 } from "@/lib/checkpointsApi";
+import { confirmMotion } from "@/lib/gen3";
 import { followerRequest } from "@/lib/armProfiles";
 import { startInference } from "@/lib/inferenceApi";
 import CheckpointDropdown from "@/components/jobs/CheckpointDropdown";
@@ -142,8 +143,8 @@ const InferenceModal: React.FC<Props> = ({
 
   const cameraError = robot ? cameraConfigurationError(robot.cameras ?? []) : null;
 
-  const expected = robot?.right ? 12 : 6;
-  const layoutError = robot && policyConfig && (policyConfig.action_shape || robot.right)
+  const expected = robot?.gen3 ? 8 : robot?.right ? 12 : 6;
+  const layoutError = robot && policyConfig && (policyConfig.action_shape || robot.right || robot.gen3)
     && policyConfig.action_shape?.[0] !== expected
     ? `This selection requires ${expected} actions. Checkpoint size: ${policyConfig.action_shape?.[0] ?? "unknown"}. Check the arm mode on Home.`
     : null;
@@ -163,6 +164,7 @@ const InferenceModal: React.FC<Props> = ({
     // Setting submitting=true makes every CameraPreview drop its
     // browser stream — required so the rollout subprocess can open the
     // same camera index via OpenCV without colliding on the device.
+    if (robot.gen3 && !confirmMotion(robot.gen3, "Policy inference")) return;
     setSubmitting(true);
     await new Promise((r) => setTimeout(r, 300));
     try {
@@ -236,7 +238,7 @@ const InferenceModal: React.FC<Props> = ({
               <div className="flex items-center gap-2 text-sm">
                 <CheckCircle className="w-4 h-4 text-green-400" />
                 <span className="text-slate-200">
-                  Running on <strong>{robot.name}</strong>
+                  Running on <strong>{robot.gen3 ? "Kinova Gen3 · " + robot.gen3.speed + "°/s" : robot.name}</strong>
                 </span>
               </div>
             )}
@@ -331,8 +333,9 @@ const InferenceModal: React.FC<Props> = ({
                   with. Resolution comes from the checkpoint. Use the same
                   rotation as the training data.
                 </p>
+                {robot?.gen3?.wrist && policyConfig.image_features.wrist && <p>Wrist · Kinova integrated camera</p>}
                 <CameraBindings
-                  imageFeatures={policyConfig.image_features}
+                  imageFeatures={cameraBindings.externalImages ?? policyConfig.image_features}
                   bindings={cameraBindings.bindings}
                   onBind={cameraBindings.bind}
                   rotationFor={cameraBindings.rotationFor}

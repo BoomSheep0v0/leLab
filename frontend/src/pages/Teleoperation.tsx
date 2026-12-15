@@ -72,6 +72,7 @@ const TeleoperationPage = () => {
     <div className="min-h-screen bg-black flex items-center justify-center p-2 sm:p-4">
       <div className="w-full h-[95vh] flex">
         <VisualizerPanel
+          gen3={state?.gen3} monitor={!!state?.monitor}
           dual={!!state?.dual}
           onGoBack={handleGoBack}
           className="lg:w-full"
