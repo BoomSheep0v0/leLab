@@ -1,3 +1,5 @@
+import UsbIpDialog from "./UsbIpDialog";
+import { isHostedSpace } from "@/lib/isHostedSpace";
 import React from "react";
 import HfAuthChip from "./HfAuthChip";
 import TourLauncher from "@/components/onboarding/TourLauncher";
@@ -17,6 +19,7 @@ const LandingTopBar: React.FC = () => {
           </span>
         </div>
         <div className="flex items-center gap-2">
+          {!isHostedSpace() && <UsbIpDialog />}
           <TourLauncher variant="inline" />
           <HfAuthChip />
         </div>

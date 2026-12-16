@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,7 +37,7 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 # Import our custom recording functionality
-from . import camera_reference, datasets as dataset_browser, record as _record
+from . import camera_reference, datasets as dataset_browser, record as _record, usbip
 
 # Import our custom calibration functionality
 from .calibrate import CalibrationRequest, calibration_manager
@@ -1109,6 +1109,10 @@ def delete_calibration_config(device_type: str, config_name: str):
 # ============================================================================
 # PORT DETECTION ENDPOINTS
 # ============================================================================
+
+
+app.post("/usbip/list", dependencies=[Depends(usbip.check_origin)])(usbip.list_devices)
+app.post("/usbip/attach", dependencies=[Depends(usbip.check_origin)])(usbip.attach_device)
 
 
 @app.get("/available-ports")

@@ -25,6 +25,8 @@ from fastapi.testclient import TestClient
 BROWSER_ACCEPT = {"accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
 
 REQUIRED_PATHS = {
+    "/usbip/list",
+    "/usbip/attach",
     "/health",
     "/get-configs",
     "/move-arm",
