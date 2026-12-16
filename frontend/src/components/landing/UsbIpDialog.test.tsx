@@ -31,7 +31,7 @@ test("attaches a listed device and clears stale devices when the host changes", 
       devices: [{ busid: "1-2", description: "Serial adapter", attached: false }], warning: null,
     })).mockResolvedValueOnce(Response.json({ status: "attached" }));
     await act(async () => root.render(<UsbIpDialog />));
-    await click("USB/IP");
+    await click("USB 共享");
     await enter("192.168.1.42");
     await click("List devices");
     expect(document.body.textContent).toContain("Serial adapter");

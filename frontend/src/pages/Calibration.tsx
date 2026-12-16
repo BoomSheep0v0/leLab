@@ -38,6 +38,8 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import Logo from "@/components/Logo";
 import PortDetectionButton from "@/components/ui/PortDetectionButton";
+import UsbIpDialog from "@/components/landing/UsbIpDialog";
+import { isHostedSpace } from "@/lib/isHostedSpace";
 import PortDetectionModal from "@/components/ui/PortDetectionModal";
 import { useApi } from "@/contexts/ApiContext";
 import { isMotorRangeComplete } from "@/lib/calibrationTargets";
@@ -664,12 +666,12 @@ const Calibration = () => {
               </div>
 
               <div className="space-y-2">
-                <Label
-                  htmlFor="port"
-                  className="text-sm font-medium text-slate-300"
-                >
-                  Port *
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="port" className="text-sm font-medium text-slate-300">
+                    Port *
+                  </Label>
+                  {!isHostedSpace() && <UsbIpDialog />}
+                </div>
                 <div className="flex gap-2">
                   <Input
                     id="port"

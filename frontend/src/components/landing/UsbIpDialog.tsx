@@ -51,8 +51,14 @@ export default function UsbIpDialog() {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="sm" className="text-gray-200" aria-label="USB/IP">
-          <Usb /><span className="hidden sm:inline">USB/IP</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          title="USB/IP devices"
+          className="h-8 shrink-0 gap-1.5 border-sky-600 bg-sky-950 px-2 text-sky-100 hover:bg-sky-800 hover:text-white"
+        >
+          <Usb aria-hidden="true" />USB 共享
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85vh] overflow-y-auto bg-zinc-950 text-white border-zinc-800">
