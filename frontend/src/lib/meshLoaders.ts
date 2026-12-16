@@ -61,7 +61,13 @@ export const loadMeshFile = (
     case "dae":
       new ColladaLoader(manager).load(
         path,
-        (result) => done(result.scene),
+        (result) => {
+          if (!result) {
+            done(null, new Error(`Failed to parse DAE file: ${path}`));
+            return;
+          }
+          done(result.scene);
+        },
         undefined,
         (err) => done(null, err as Error)
       );

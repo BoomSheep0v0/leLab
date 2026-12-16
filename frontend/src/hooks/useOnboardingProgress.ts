@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "@/contexts/ApiContext";
 import { useHfAuth } from "@/contexts/HfAuthContext";
-import { listLocalDatasets } from "@/lib/replayApi";
-import { listJobs } from "@/lib/jobsApi";
+import { listLocalDatasets, type DatasetItem } from "@/lib/replayApi";
+import { listJobs, type JobRecord } from "@/lib/jobsApi";
 import type { RobotRecord } from "@/hooks/useRobots";
 import type { ProgressSnapshot } from "@/lib/onboardingSteps";
 
@@ -51,8 +51,8 @@ export function useOnboardingProgress(active: boolean): ProgressSnapshot {
       fetchWithHeaders(`${baseUrl}/robots`)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-      listLocalDatasets(baseUrl, fetchWithHeaders).catch(() => []),
-      listJobs(baseUrl, fetchWithHeaders, 20).catch(() => []),
+      listLocalDatasets(baseUrl, fetchWithHeaders).catch((): DatasetItem[] => []),
+      listJobs(baseUrl, fetchWithHeaders, 20).catch((): JobRecord[] => []),
     ]);
 
     const records: RobotRecord[] = robotsBody?.robots ?? [];
