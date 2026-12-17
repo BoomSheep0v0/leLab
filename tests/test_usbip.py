@@ -41,7 +41,7 @@ def test_usbip_attach(client: TestClient, monkeypatch: pytest.MonkeyPatch, busid
     response = client.post("/usbip/attach", json={"host": HOST, "busid": busid})
     assert response.status_code == status
     if busid == "2-2":
-        run.assert_called_with("attach", "-r", HOST, "-b", busid, privileged=True)
+        run.assert_called_with("attach", "-r", HOST, "-b", busid, privileged=True, prompt=True)
     else:
         assert not any(c.args[0] == "attach" for c in run.call_args_list)
 
@@ -60,15 +60,18 @@ def test_usbip_permissions_and_timeout(client: TestClient, monkeypatch: pytest.M
     run = Mock(
         side_effect=[
             subprocess.CompletedProcess([], 0, EXPORTS, ""),
+            subprocess.CompletedProcess([], 0, "Port 00: <Port in Use>", "usbip: error: read_record"),
             subprocess.CompletedProcess([], 1, "", "sudo: a password is required"),
             subprocess.TimeoutExpired("usbip", 8),
         ]
     )
     monkeypatch.setattr(usbip.Path, "is_file", lambda self: True)
     monkeypatch.setattr(usbip.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(usbip, "_foreground_terminal", lambda: False)
     monkeypatch.setattr(usbip.subprocess, "run", run)
     result = client.post("/usbip/list", json={"host": HOST}).json()
     assert result["devices"][0]["attached"] is None
     assert "sudo" in result["warning"]
-    assert run.call_args.args[0] == ["sudo", "-n", "/usr/bin/usbip", "port"]
+    assert run.call_args_list[1].args[0] == ["/usr/bin/usbip", "port"]
+    assert run.call_args.args[0] == ["/usr/bin/sudo", "-n", "--", "/usr/bin/usbip", "port"]
     assert client.post("/usbip/list", json={"host": HOST}).status_code == 504

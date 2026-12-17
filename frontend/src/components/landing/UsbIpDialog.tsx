@@ -29,6 +29,7 @@ export default function UsbIpDialog() {
         });
         setListing(prev => prev && ({
           ...prev,
+          warning: prev.devices.some(d => d.busid !== busid && d.attached === null) ? prev.warning : null,
           devices: prev.devices.map(d => d.busid === busid ? { ...d, attached: true } : d),
         }));
       } else {
@@ -79,7 +80,14 @@ export default function UsbIpDialog() {
           </div>
         </form>
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-        {listing?.warning && <p role="alert" className="text-sm text-amber-400">Attachment status unavailable. {listing.warning}</p>}
+        {listing?.warning && <p role="alert" className="text-sm text-amber-400">{listing.warning}</p>}
+        {listing?.devices.some(d => !d.attached) && (
+          <p role="status" className="text-sm text-sky-200">
+            {pending && pending !== "list"
+              ? "正在检查并挂载设备。请查看启动 LeLab 的终端，如有 sudo 提示，请在终端输入密码。"
+              : "挂载可能需要在启动 LeLab 的终端输入 sudo 密码。"}
+          </p>
+        )}
         {listing && <div aria-live="polite" className="divide-y divide-zinc-800">
           {!listing.devices.length && <p className="text-sm text-zinc-400">No shared devices found.</p>}
           {listing.devices.map(d => (
@@ -91,7 +99,7 @@ export default function UsbIpDialog() {
               {d.attached ? (
                 <span className="flex items-center gap-1 text-sm text-emerald-400"><Check size={16} />Attached</span>
               ) : (
-                <Button size="sm" disabled={!!pending || d.attached === null} onClick={() => void run(d.busid)}>
+                <Button size="sm" disabled={!!pending} onClick={() => void run(d.busid)}>
                   {pending === d.busid && <Loader2 className="animate-spin" />}Attach
                 </Button>
               )}
